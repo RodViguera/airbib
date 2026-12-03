@@ -2,7 +2,8 @@
 // everything else for review. Nothing here talks to the network.
 import { parseBibtex, monthToMacro } from './bibtex';
 import { decodeHtmlEntities, latexToUnicode, normalizeForMatch } from './latex';
-import { entryFromRaw, now, uid, type Entry, type Library, type ReviewItem } from './model';
+import { entryFromRaw, now, review, type Entry, type Library, type ReviewItem } from './model';
+import { runChecks, CHECKS_VERSION } from './checks';
 import { fixCaps, isAllCaps, personShort, type Person } from './names';
 import { normalizeDoi, looksTruncated, DOI_RE } from './doi';
 import { findDuplicates, pairKey } from './dedupe';
@@ -74,11 +75,6 @@ export function autoFixEntry(e: Entry, r: ImportReport): ReviewItem[] {
         { role, proposal }, 'high'));
     }
   }
-  // implausible years (e.g. 8579, 0021)
-  const y = f.year?.match(/\d{4}/)?.[0];
-  if (f.year && (!y || +y < 1600 || +y > new Date().getFullYear() + 1)) {
-    items.push(review('field-check', [e.id], `Implausible year "${f.year}"`, { field: 'year', value: f.year }, 'medium'));
-  }
   // title in ALL CAPS
   if (f.title && isAllCaps(f.title) && latexToUnicode(f.title).length > 15) {
     items.push(review('caps-title', [e.id], `Title in capitals: ${latexToUnicode(f.title).slice(0, 60)}`,
@@ -97,9 +93,7 @@ export function titleCase(s: string): string {
   }).join('');
 }
 
-export function review(kind: ReviewItem['kind'], entryIds: string[], summary: string, data: Record<string, unknown>, confidence?: ReviewItem['confidence']): ReviewItem {
-  return { id: uid(), kind, entryIds, summary, data, confidence, created: now() };
-}
+export { review };
 
 /** Unify journal names that differ only in case/punctuation ("AIAA journal" -> "AIAA Journal"). */
 export function unifyJournals(entries: Entry[], field = 'journal'): { from: string; to: string; count: number }[] {
@@ -182,6 +176,9 @@ export function importBibtex(text: string, fileName: string, lib: Library): { li
   // recompute library-wide duplicate & key items (drop stale ones of those kinds)
   lib.review = lib.review.filter((x) => x.kind !== 'duplicate' && x.kind !== 'duplicate-key');
   lib.review.push(...newItems, ...duplicateKeyItems(lib.entries), ...duplicateItems(lib.entries, lib));
+  // titles, junk author fields, years, DOIs in the wrong field
+  runChecks(lib, imported.map((e) => e.id));
+  lib.meta.checksVersion = CHECKS_VERSION;
   for (const it of lib.review) report.review[it.kind] = (report.review[it.kind] ?? 0) + 1;
   for (const k of Object.keys(report.fixes)) if (!report.fixes[k]) delete report.fixes[k];
   lib.importLog.push({

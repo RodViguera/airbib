@@ -2,6 +2,7 @@
 import { normalizeForMatch } from './latex';
 import type { Entry } from './model';
 import { normalizeDoi } from './doi';
+import { usableYear } from './years';
 
 export interface DupCandidate {
   a: string; b: string;            // entry ids
@@ -32,7 +33,7 @@ function firstAuthorFamily(e: Entry): string {
   return p ? normalizeForMatch((p.particle ? p.particle + ' ' : '') + p.family).replace(/ /g, '') : '';
 }
 
-function yearOf(e: Entry): string { return (e.fields.year || e.fields.date || '').match(/\d{4}/)?.[0] ?? ''; }
+const yearOf = (e: Entry): string => usableYear(e);
 
 export function pairKey(a: string, b: string): string { return a < b ? `${a}|${b}` : `${b}|${a}`; }
 

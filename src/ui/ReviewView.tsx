@@ -7,6 +7,7 @@ import { personDisplay, personsToBibtex, type Person } from '../lib/names';
 import type { NameChange } from '../lib/enrich';
 import { processEntry } from '../lib/enrich';
 import { doiUrl } from '../lib/doi';
+import { runChecks } from '../lib/checks';
 
 const PAGE = 30;
 
@@ -69,6 +70,7 @@ export function ReviewView(props: { kind?: string; onOpen: (id: string) => void 
         <div class="spacer" />
         {bulkCandidates.length > 0 && <button class="small" onClick={bulkAccept}>Accept all high-confidence ({bulkCandidates.length})</button>}
         {(props.kind === 'duplicate' || !props.kind) && <button class="small ghost" onClick={() => { rescanDuplicates(s.lib); store.commit(); }}>Re-scan duplicates</button>}
+        <button class="small ghost" title="Re-run the title, author, year and misplaced-DOI checks on every entry" onClick={() => { const n = runChecks(s.lib); store.commit(); store.toast(`Checks re-run: ${n} items`, 'ok'); }}>Re-run checks</button>
       </div>
       <p class="muted small">Keys: <kbd>j</kbd>/<kbd>k</kbd> move · <kbd>a</kbd> accept · <kbd>r</kbd> reject / keep as is. Nothing is merged or changed without your click.</p>
       {!items.length && <div class="empty"><h2>Nothing to review here</h2></div>}
@@ -135,8 +137,11 @@ function Card({ it, byId, onOpen }: { it: ReviewItem; byId: Map<string, Entry>; 
         <div>
           <EntryLine e={e} onOpen={onOpen} />
           <div class="suggest small">
-            <b>{String(d.title)}</b><br />{String(d.authors)} · {String(d.year)} · <i>{String(d.container)}</i><br />
-            <a href={doiUrl(String(d.doi))} target="_blank" rel="noopener noreferrer">{String(d.doi)} ↗</a> · {Math.round(Number(d.similarity) * 100)}% title similarity
+            {d.salvaged
+              ? <>This DOI was written in the entry's <b>{String(d.field)}</b> field. Accepting it moves it to the DOI field and then checks the entry against the publisher's record.<br /></>
+              : <><b>{String(d.title)}</b><br />{String(d.authors)} · {String(d.year)} · <i>{String(d.container)}</i><br /></>}
+            <a href={doiUrl(String(d.doi))} target="_blank" rel="noopener noreferrer">{String(d.doi)} ↗</a>
+            {d.titleFree ? <> · found without using the title – matched {(d.matched as string[]).join(', ')}</> : !d.salvaged && <> · {Math.round(Number(d.similarity) * 100)}% title similarity</>}
           </div>
           <Buttons acceptLabel="Use this DOI" rejectLabel="Not this one" onAccept={async () => {
             const en = accept();
@@ -171,6 +176,22 @@ function Card({ it, byId, onOpen }: { it: ReviewItem; byId: Map<string, Entry>; 
         </div>
       );
     case 'field-check': return <FieldCheckCard it={it} e={e} onOpen={onOpen} accept={accept} reject={reject} />;
+    case 'title-check': return <TitleCheckCard it={it} e={e} onOpen={onOpen} accept={accept} reject={reject} />;
+    case 'author-check': {
+      const drop = new Set(d.drop as number[]);
+      return (
+        <div>
+          <EntryLine e={e} onOpen={onOpen} />
+          <div class="small">
+            {e?.authors.map((p, i) => <span key={i} class={'pname' + (drop.has(i) ? ' struck' : '')}>{`${p.family}${p.given ? ', ' + p.given : ''}`}</span>)}
+          </div>
+          <div class="muted small">{drop.size === (e?.authors.length ?? 0)
+            ? (e?.fields.doi ? 'After removing them, “Check entries with DOI” fills the authors from the publisher record.' : 'After removing them, add the real authors by hand or find the DOI first.')
+            : 'Struck-out entries will be removed; the rest stay.'}</div>
+          <Buttons acceptLabel="Remove the struck-out names" rejectLabel="They are real names" />
+        </div>
+      );
+    }
     default: return <div class="small">{it.summary}</div>;
   }
 }
@@ -188,7 +209,12 @@ function NameCard({ it, e, onOpen, accept, reject }: { it: ReviewItem; e?: Entry
             <td>{personDisplay(c.current)} → <b>{personDisplay(c.proposed)}</b>{c.kind === 'swap' && ' (order fixed)'}</td>
             <td class="small">
               <span class={'conf ' + c.confidence}>{c.confidence}</span>{' '}
-              {c.sources.map((src, j) => <span key={j}>{j > 0 && ' · '}<a href={src.url} target="_blank" rel="noopener noreferrer">{src.source}</a>: {src.given} {src.family}</span>)}
+              {c.sources.map((src, j) => <span key={j}>{j > 0 && ' · '}{src.url ? <a href={src.url} target="_blank" rel="noopener noreferrer">{src.source}</a> : src.source}: {src.given} {src.family}</span>)}
+              {c.evidence?.map((x, j) => (
+                <div key={'e' + j} class={x.sign === '+' ? 'ev pos' : x.weight >= 1 ? 'ev neg' : 'ev muted'}>
+                  {x.sign === '+' ? '＋' : '－'} {x.url ? <a href={x.url} target="_blank" rel="noopener noreferrer">{x.text}</a> : x.text}
+                </div>
+              ))}
               {c.notes.map((n, j) => <div key={j} class="warn">⚠ {n}</div>)}
             </td>
           </tr>
@@ -223,18 +249,48 @@ function DoiBrokenCard({ it, e, onOpen, accept, reject }: { it: ReviewItem; e?: 
 }
 
 function FieldCheckCard({ it, e, onOpen, accept, reject }: { it: ReviewItem; e?: Entry; onOpen: (id: string) => void; accept: (o?: Record<string, unknown>) => void; reject: () => void }) {
-  const d = it.data as { field: string; value: string };
-  const [v, setV] = useState(d.value);
+  const d = it.data as { field: string; value: string; message?: string; suggestion?: string; suggestionSource?: string };
+  const [v, setV] = useState(d.value ?? '');
   return (
     <div>
       <EntryLine e={e} onOpen={onOpen} />
-      <div class="row">
+      {d.message && <div class="muted small">{d.message}</div>}
+      <div class="row wrap">
         <span class="small">{d.field}:</span>
-        <input value={v} onInput={(ev) => setV((ev.target as HTMLInputElement).value)} />
-        <button class="small primary" data-act="accept" onClick={() => accept({ newValue: v })}>Save</button>
+        <input style="max-width: 320px" value={v} onInput={(ev) => setV((ev.target as HTMLInputElement).value)} />
+        {d.suggestion && <button class="small primary" data-act="accept" onClick={() => accept({ newValue: d.suggestion })}>Use {d.suggestion} ({d.suggestionSource})</button>}
+        <button class={'small' + (d.suggestion ? '' : ' primary')} data-act={d.suggestion ? undefined : 'accept'} onClick={() => accept({ newValue: v })}>{v.trim() ? 'Save' : 'Clear field'}</button>
         <button class="small" data-act="reject" onClick={reject}>It's fine</button>
       </div>
-      {e?.fields.doi && <div class="muted small">This entry has a DOI – “Check entries with DOI” will propose the publisher's value.</div>}
+      {e?.fields.doi && d.field === 'year' && <div class="muted small">This entry has a DOI – “Check entries with DOI” will also propose the publisher's year.</div>}
+    </div>
+  );
+}
+
+function TitleCheckCard({ it, e, onOpen, accept, reject }: { it: ReviewItem; e?: Entry; onOpen: (id: string) => void; accept: (o?: Record<string, unknown>) => void; reject: () => void }) {
+  const d = it.data as { value: string; problems: string[] };
+  const [v, setV] = useState(t(d.value ?? ''));
+  const [busy, setBusy] = useState(false);
+  const hasDoi = !!e?.fields.doi;
+  const search = async () => {
+    if (!e) return;
+    setBusy(true);
+    try {
+      const items = await processEntry(store.lib, e, hasDoi ? 'refresh' : 'search');
+      store.commit();
+      store.toast(items.length ? 'Suggestion added – see the DOI suggestions / metadata differences' : 'Nothing confident found; please type the title', items.length ? 'ok' : 'info');
+    } catch (err) { store.toast((err as Error).message, 'error'); }
+    setBusy(false);
+  };
+  return (
+    <div>
+      <EntryLine e={e} onOpen={onOpen} />
+      <div class="row wrap">
+        <input value={v} onInput={(ev) => setV((ev.target as HTMLInputElement).value)} placeholder="correct title" />
+        <button class="small primary" data-act="accept" disabled={!v.trim() || v === t(d.value)} onClick={() => accept({ newValue: v })}>Save title</button>
+        <button class="small" disabled={busy} onClick={search}>{busy ? 'Looking…' : hasDoi ? 'Get title from DOI record' : 'Find DOI without the title'}</button>
+        <button class="small" data-act="reject" onClick={reject}>Title is fine</button>
+      </div>
     </div>
   );
 }

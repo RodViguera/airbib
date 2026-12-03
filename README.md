@@ -5,6 +5,8 @@ A small personal reference manager that runs entirely in your browser. Your libr
 - **Add by DOI.** Paste a DOI, a doi.org link, or a reference line copied from a bibliography. The metadata comes from Crossref, with doi.org content negotiation as a fallback for DataCite and other registries.
 - **Import and clean up a `.bib` file.** Safe formatting fixes are applied automatically. Everything else goes to a **review queue**, and nothing is merged or overwritten without your click.
 - **Author names.** Names given only as initials are expanded using the publisher record, ORCID and OpenAlex. Each expanded name keeps a ⚠ marker with links to the sources it came from, until you mark it as verified.
+- **Sanity checks.** The app looks for broken titles (a journal name, a file name, "untitled", citation text), author fields that are really title words, URLs or citation lines, impossible years (often a volume number), and DOIs written in the wrong field. Entries with a broken title are matched to a DOI by author, year, journal, volume and page instead.
+- **Name checks.** A proposed full name is weighed for and against: it must be in the same research field as the paper (an OpenAlex profile in another field means a namesake), and the app looks at whether the ORCID record lists the paper and at names already in your library.
 - **Duplicates.** Possible duplicates are detected (same DOI, similar titles, same key) and shown side by side for you to decide.
 - **Export.** `.bib` for LaTeX/Overleaf (your citation keys are preserved), a formatted bibliography to paste into Word or Google Docs (APA, IEEE, AIAA, Vancouver and more), and CSL-JSON.
 
@@ -19,7 +21,7 @@ Open https://rodviguera.github.io/airbib/. The app works locally in the browser 
 ## Security and privacy
 
 - The app requests only the `drive.file` Google permission. It can see **only the files it created**, not the rest of your Drive.
-- The Google access token is kept in memory and lasts at most one hour. It is never stored.
+- The Google access token is kept in memory and is never stored. It lasts about an hour and is renewed on your next click near expiry, or after a reload. Unsaved changes wait safely in the browser.
 - No secret exists in this repository. The OAuth client ID in `.env` is public by design and is restricted to this site's address.
 - Metadata from the internet is always shown as text, never as HTML. A Content-Security-Policy blocks scripts from anywhere except this site and Google's sign-in script.
 

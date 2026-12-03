@@ -53,6 +53,8 @@ export interface Settings {
   googleClientId: string;
   style: string;
   driveConnectedOnce: boolean;
+  /** library meta.modified value last known to be identical on Drive (to tell who changed what after a reload) */
+  lastSyncedModified: string;
 }
 
 export const DEFAULT_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '';
@@ -63,6 +65,7 @@ export function loadSettings(): Settings {
   return {
     email: s.email ?? '', openAlexKey: s.openAlexKey ?? '', googleClientId: s.googleClientId || DEFAULT_CLIENT_ID,
     style: s.style ?? 'apa', driveConnectedOnce: s.driveConnectedOnce ?? false,
+    lastSyncedModified: s.lastSyncedModified ?? '',
   };
 }
 
@@ -84,7 +87,7 @@ declare global {
 
 export class DriveConflictError extends Error {}
 /** The 1-hour Google token ran out; the user must click to reconnect (popups need a click). */
-export class AuthExpiredError extends Error { constructor() { super('Google session expired – click “Reconnect Drive”.'); } }
+export class AuthExpiredError extends Error { constructor() { super('Google session expired – it renews on your next click.'); } }
 
 export class Drive {
   private token = '';          // kept in memory only, never written to storage
@@ -98,6 +101,19 @@ export class Drive {
   constructor(private clientId: string) {}
 
   get connected() { return !!this.token && Date.now() < this.expires; }
+
+  private lifetime = 0;         // how long the last token was valid for (ms)
+
+  /** Milliseconds until the access token expires (<= 0 when there is none). */
+  msLeft(): number { return this.token ? this.expires - Date.now() : 0; }
+
+  /** Should the token be renewed now? (within `margin` of expiry, but never more often than every 3/4 of its life) */
+  shouldRenew(margin: number): boolean {
+    return !this.token || this.msLeft() < Math.min(margin, this.lifetime / 4);
+  }
+
+  /** Load Google's sign-in script ahead of time, so a later click can open the popup immediately. */
+  preload(): Promise<void> { return this.loadGis(); }
 
   private async loadGis(): Promise<void> {
     if (window.google?.accounts?.oauth2) return;
@@ -120,7 +136,11 @@ export class Drive {
         client_id: this.clientId, scope: SCOPE,
         callback: (r: TokenResponse) => {
           if (r.error || !r.access_token) this.pending?.reject(new Error(r.error_description || r.error || 'Sign-in failed'));
-          else { this.token = r.access_token; this.expires = Date.now() + ((r.expires_in ?? 3600) - 120) * 1000; this.pending?.resolve(r.access_token); }
+          else {
+            const life = Math.max(60, (r.expires_in ?? 3600) - 60) * 1000; // renew a minute early
+            this.token = r.access_token; this.lifetime = life; this.expires = Date.now() + life;
+            this.pending?.resolve(r.access_token);
+          }
           this.pending = null;
         },
         error_callback: (e: { type?: string; message?: string }) => { this.pending?.reject(new Error(e.message || e.type || 'Sign-in window closed')); this.pending = null; },

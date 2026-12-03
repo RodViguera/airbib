@@ -10,6 +10,7 @@ import { deleteEntries, verifyNames } from '../lib/actions';
 import { processEntry } from '../lib/enrich';
 import { normalizeDoi, doiUrl } from '../lib/doi';
 import { pdfUrl } from '../lib/storage';
+import { runChecks } from '../lib/checks';
 import { formatBibliography, copyRich } from '../lib/csl';
 
 const MAIN_FIELDS: Record<string, string[]> = {
@@ -53,6 +54,7 @@ export function EntryEditor(props: { id: string; onClose: () => void; onOpen: (i
     d.modified = new Date().toISOString();
     const idx = s.lib.entries.findIndex((e) => e.id === d.id);
     s.lib.entries[idx] = d;
+    runChecks(s.lib, [d.id]); // edits can fix (or introduce) title/year/author problems
     setTagText(''); setDirty(false);
     store.commit();
   };

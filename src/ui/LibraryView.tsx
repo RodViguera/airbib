@@ -5,7 +5,7 @@ import { normalizeForMatch } from '../lib/latex';
 import { normalizeDoi } from '../lib/doi';
 import { resolveDoi, crossrefSearch, mapCrossref, type CrossrefWork } from '../lib/sources/crossref';
 import { newEntryFrom, findByDoi, deleteEntries } from '../lib/actions';
-import { proposeNameChanges, nameReviewItem, defaultFetchers } from '../lib/enrich';
+import { proposeNameChanges, nameReviewItem, defaultFetchers, nameIndexFor } from '../lib/enrich';
 import { findDuplicates } from '../lib/dedupe';
 import { review } from '../lib/cleanup';
 import type { Entry } from '../lib/model';
@@ -151,7 +151,7 @@ function AddBar(props: { onOpen: (id: string) => void }) {
     props.onOpen(e.id);
     store.toast(`Added ${e.key}`, 'ok');
     // initials in the publisher record -> look elsewhere, queue for review
-    const changes = await proposeNameChanges(e, res.mapped, defaultFetchers).catch(() => []);
+    const changes = await proposeNameChanges(e, res.mapped, defaultFetchers, nameIndexFor(s.lib)).catch(() => []);
     const it = nameReviewItem(e, changes);
     if (it) { s.lib.review.push(it); store.commit(); store.toast('Some author names are initials only – suggestions are in Review › Name expansions', 'info'); }
   };

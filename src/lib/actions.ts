@@ -9,6 +9,7 @@ import { normalizeDoi } from './doi';
 import { duplicateItems, duplicateKeyItems } from './cleanup';
 import type { NameChange } from './enrich';
 import { pairKey } from './dedupe';
+import { runChecks } from './checks';
 
 export function byId(lib: Library): Map<string, Entry> {
   return new Map(lib.entries.map((e) => [e.id, e]));
@@ -42,9 +43,23 @@ export function acceptItem(lib: Library, it: ReviewItem, override?: Record<strin
   if (!e) { removeItem(lib, it.id); return undefined; }
   switch (it.kind) {
     case 'field-conflict':
-      e.fields[d.field as string] = d.proposed as string;
+      if (d.field === 'author' && Array.isArray(d.proposedPersons)) {
+        e.authors = d.proposedPersons as Person[];
+        delete e.nameWarnings;
+      } else e.fields[d.field as string] = d.proposed as string;
       (e.provenance ??= {})[d.field as string] = { source: d.source as string, url: d.url as string, at: now() };
       break;
+    case 'title-check':
+      if (typeof d.newValue === 'string' && d.newValue.trim()) e.fields.title = d.newValue.trim();
+      break;
+    case 'author-check': {
+      const drop = new Set(d.drop as number[]);
+      e.authors = e.authors.filter((_, i) => !drop.has(i));
+      if (e.nameWarnings) e.nameWarnings = e.nameWarnings.filter((w) => w.role !== 'author');
+      // with no authors left, the next DOI check fills them from the publisher record
+      if (!e.authors.length && lib.jobs[e.id]) delete lib.jobs[e.id].refresh;
+      break;
+    }
     case 'doi-suggestion':
       e.fields.doi = d.doi as string;
       (e.provenance ??= {}).doi = { source: 'Crossref search', url: `https://doi.org/${d.doi}`, at: now(), note: `${Math.round((d.similarity as number) * 100)}% title match` };
@@ -82,13 +97,15 @@ export function acceptItem(lib: Library, it: ReviewItem, override?: Record<strin
       } else delete e.fields.doi;
       break;
     case 'field-check':
-      if (typeof d.newValue === 'string') { if (d.newValue.trim()) e.fields[d.field as string] = d.newValue; else delete e.fields[d.field as string]; }
+      if (typeof d.newValue === 'string') { if (d.newValue.trim()) e.fields[d.field as string] = d.newValue.trim(); else delete e.fields[d.field as string]; }
+      if (d.field === 'doi' && lib.jobs[e.id]) delete lib.jobs[e.id].refresh;
       break;
     default:
       break;
   }
   removeItem(lib, it.id);
   touch(lib, e);
+  runChecks(lib, [e.id]); // the change may fix (or reveal) other problems in this entry
   return e;
 }
 

@@ -2,6 +2,7 @@
 // which is what the imported library already uses.
 import { latexToUnicode } from './latex';
 import type { Entry } from './model';
+import { usableYear } from './years';
 
 // JabRef skips function words when picking the "very short title"
 const SKIP_FIRST = new Set(('a an the above about across against along among around at before behind below beneath beside '
@@ -29,7 +30,7 @@ export function keyTitlePart(title: string): string {
 }
 
 export function baseKey(e: Pick<Entry, 'authors' | 'editors' | 'fields'>): string {
-  const year = (e.fields.year || e.fields.date || '').match(/\d{4}/)?.[0] ?? '';
+  const year = usableYear(e);
   return keyAuthPart(e) + year + keyTitlePart(e.fields.title || '');
 }
 

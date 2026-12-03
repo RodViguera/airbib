@@ -101,11 +101,22 @@ function SyncBadge() {
     setBusy(true);
     try {
       const r = await store.connectDrive();
-      store.toast(r === 'loaded' ? 'Library loaded from Google Drive' : r === 'uploaded' ? 'Library saved to Google Drive' : 'Choose which copy to keep', 'ok');
+      store.toast(r === 'loaded' ? 'Library loaded from Google Drive' : r === 'uploaded' ? 'Library saved to Google Drive' : r === 'same' ? 'Connected to Google Drive' : 'Choose which copy to keep', 'ok');
     } catch (e) { store.toast((e as Error).message, 'error'); }
     setBusy(false);
   };
   const sync = s.sync;
+  const renew = () => { void store.renew(); };
+  if (sync.kind === 'reconnect' || (sync.kind === 'renewing' && !s.drive?.fileId)) {
+    return (
+      <div class="sync">
+        <button class="small" disabled={sync.kind === 'renewing'} onClick={renew} title="Drive reconnects on your first click anywhere in the app">
+          {sync.kind === 'renewing' ? 'Reconnecting to Drive…' : 'Reconnect Google Drive'}
+        </button>
+        <span class="muted small">changes are kept in this browser meanwhile</span>
+      </div>
+    );
+  }
   if (!s.drive?.fileId) {
     return (
       <div class="sync">
@@ -119,10 +130,11 @@ function SyncBadge() {
   return (
     <div class="sync">
       {sync.kind === 'saving' && <span class="small">Saving to Drive…</span>}
+      {sync.kind === 'renewing' && <span class="small">Renewing Google session…</span>}
       {sync.kind === 'saved' && <span class="small ok">✓ Saved to Drive {sync.at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
       {sync.kind === 'local' && <span class="small">Drive connected</span>}
       {sync.kind === 'error' && <span class="small err" title={sync.message}>Drive save failed – {sync.message.slice(0, 60)}</span>}
-      {sync.kind === 'expired' && <button class="small warn" onClick={async () => { try { await store.reconnect(); } catch (e) { store.toast((e as Error).message, 'error'); } }}>Reconnect Drive (session expired)</button>}
+      {sync.kind === 'expired' && <button class="small warn" onClick={renew} title="Your changes are safe in this browser">Session expired – click to sync</button>}
       {sync.kind === 'conflict' && (
         <span class="small err">
           Changed on another device.{' '}

@@ -162,7 +162,7 @@ describe('enrichment (offline, mocked sources)', () => {
     const { e } = entry();
     const changes = await proposeNameChanges(e, mapped([{ family: 'Viguera', given: 'R.', orcid: '0000-0001-0000-0001' }, { family: 'Tanaka', given: 'Kenji' }]), {
       orcid: async () => ({ given: 'Rodrigo', family: 'Viguera Pérez', url: 'https://orcid.org/0000-0001-0000-0001' }),
-      openalex: async () => ({ url: 'https://openalex.org/W1', authorships: [{ author: { display_name: 'Rodrigo Viguera Pérez' } }] }),
+      openalex: async () => ({ url: 'https://openalex.org/W1', areas: [], authorships: [{ author: { display_name: 'Rodrigo Viguera Pérez' } }] }),
     });
     const v = changes.find((c) => c.index === 0)!;
     expect(v.proposed).toMatchObject({ given: 'Rodrigo', family: 'Viguera Pérez', orcid: '0000-0001-0000-0001' });

@@ -2,6 +2,7 @@
 import type { Entry } from './model';
 import { latexToUnicode } from './latex';
 import { normalizeDoi } from './doi';
+import { usableYear } from './years';
 
 const CSL_TYPE: Record<string, string> = {
   article: 'article-journal', inproceedings: 'paper-conference', conference: 'paper-conference',
@@ -14,7 +15,7 @@ export function entryToCsl(e: Entry): Record<string, unknown> {
   const names = (ps: Entry['authors']) => ps.filter((p) => p.family !== 'others').map((p) => (p.literal
     ? { literal: latexToUnicode(p.family) }
     : { family: latexToUnicode(p.family), given: latexToUnicode(p.given), ...(p.particle ? { 'non-dropping-particle': latexToUnicode(p.particle) } : {}), ...(p.suffix ? { suffix: p.suffix } : {}) }));
-  const year = (e.fields.year || '').match(/\d{4}/)?.[0];
+  const year = usableYear(e) || undefined;
   const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
   const month = months.indexOf((e.fields.month || '').slice(0, 3).toLowerCase()) + 1;
   const csl: Record<string, unknown> = {

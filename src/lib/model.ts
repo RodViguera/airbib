@@ -43,14 +43,14 @@ export interface Library {
   /** enrichment progress: entry id -> last processed ISO time per job */
   jobs: Record<string, Record<string, string>>;
   importLog: ImportLogItem[];
-  meta: { created: string; modified: string; keyPattern: string };
+  meta: { created: string; modified: string; keyPattern: string; checksVersion?: number };
 }
 
 export interface ImportLogItem { at: string; file: string; entries: number; autoFixes: number; reviewItems: number; removedFileLinks: number }
 
 export type ReviewKind =
   | 'duplicate' | 'duplicate-key' | 'doi-suggestion' | 'doi-broken' | 'field-conflict'
-  | 'name-expansion' | 'author-list' | 'caps-names' | 'caps-title' | 'field-check';
+  | 'name-expansion' | 'author-list' | 'caps-names' | 'caps-title' | 'field-check' | 'title-check' | 'author-check';
 
 export interface ReviewItem {
   id: string;
@@ -62,6 +62,10 @@ export interface ReviewItem {
   data: Record<string, unknown>;
   /** short human summary */
   summary: string;
+}
+
+export function review(kind: ReviewItem['kind'], entryIds: string[], summary: string, data: Record<string, unknown>, confidence?: ReviewItem['confidence']): ReviewItem {
+  return { id: uid(), kind, entryIds, summary, data, confidence, created: now() };
 }
 
 export function uid(): string {
@@ -145,6 +149,8 @@ export function reviewSignature(it: ReviewItem): string {
     case 'caps-names': return `cn:${d.role}`;
     case 'caps-title': return 'ct';
     case 'field-check': return `fk:${d.field}:${d.value}`;
+    case 'title-check': return `tc:${d.value}`;
+    case 'author-check': return `ac:${(d.drop as number[]).join(',')}`;
     case 'doi-broken': return `db:${d.value}`;
     case 'author-list': return `al:${d.role}`;
     default: return `${it.kind}`;

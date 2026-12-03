@@ -2,14 +2,15 @@
 // and expansion of initials-only author names. Everything that changes existing
 // data goes to the review queue; only *missing* fields are filled automatically.
 import type { Entry, Library, ReviewItem, Provenance } from './model';
-import { now, reviewSignature } from './model';
-import { review } from './cleanup';
-import { familyRelation, initialsConsistent, isInitialsOnly, personDisplay, type Person } from './names';
-import { normalizeForMatch } from './latex';
+import { now, review, reviewSignature } from './model';
+import { familyRelation, initialsConsistent, initialsOf, isInitialsOnly, personDisplay, type Person } from './names';
+import { latexToUnicode, normalizeForMatch } from './latex';
 import { normalizeDoi, looksTruncated } from './doi';
-import { crossrefSearch, resolveDoi, type CrossrefWork, type Mapped, crossrefPerson } from './sources/crossref';
-import { openAlexAuthorships, orcidName, type OpenAlexAuthorship } from './sources/scholars';
+import { crossrefSearch, crossrefSearchFields, resolveDoi, type CrossrefWork, type Mapped, crossrefPerson } from './sources/crossref';
+import { openAlexAuthor, openAlexAuthorships, orcidName, orcidWorkDois, type Area, type OpenAlexAuthor, type OpenAlexWork } from './sources/scholars';
 import { HttpError } from './sources/http';
+import { usableYear, isPlausibleYear } from './years';
+import { authorJunk, junkAuthorIndexes, titleProblems, TITLE_PROBLEM_TEXT, venueSet, type TitleProblem } from './checks';
 
 // ---------------- similarity helpers ----------------
 
@@ -25,7 +26,7 @@ export function titleSimilarity(a: string, b: string): number {
   return (2 * i) / (A.size + B.size);
 }
 
-const yearOf = (e: Entry) => (e.fields.year || '').match(/\d{4}/)?.[0] ?? '';
+const yearOf = (e: Entry) => usableYear(e); // '' when the year is implausible
 
 // ---------------- metadata refresh ----------------
 
@@ -39,7 +40,7 @@ function normField(f: string, v: string): string {
 }
 
 /** Fill missing fields from a resolved record; return review items for real conflicts. */
-export function applyRefresh(e: Entry, m: Mapped): { filled: string[]; items: ReviewItem[] } {
+export function applyRefresh(e: Entry, m: Mapped, venues: Set<string> = new Set()): { filled: string[]; items: ReviewItem[] } {
   const filled: string[] = [];
   const items: ReviewItem[] = [];
   const prov: Provenance = { source: m.source, url: m.url, at: now() };
@@ -58,13 +59,30 @@ export function applyRefresh(e: Entry, m: Mapped): { filled: string[]; items: Re
     const cur = e.fields[f], v = m.fields[f];
     if (!cur || !v || filled.includes(f)) continue;
     if (normField(f, cur) !== normField(f, v)) {
-      items.push(review('field-conflict', [e.id], `${f}: "${cur}" in your library vs "${v}" from ${m.source}`,
+      const bogusYear = f === 'year' && !isPlausibleYear(cur);
+      items.push(review('field-conflict', [e.id],
+        bogusYear ? `year: "${cur}" is not a valid year – ${m.source} says ${v}` : `${f}: "${cur}" in your library vs "${v}" from ${m.source}`,
         { field: f, current: cur, proposed: v, source: m.source, url: m.url }, f === 'year' ? 'high' : 'medium'));
+    }
+  }
+  // authors: fill when missing; propose replacement when the field is junk (citation lines, URLs, affiliations)
+  if (m.authors.length && !e.rawNames?.authors) {
+    if (!e.authors.length) {
+      e.authors = m.authors; (e.provenance ??= {}).author = prov; filled.push('author');
+    } else if (junkAuthorIndexes(e).length === e.authors.length) {
+      items.push(review('field-conflict', [e.id], `Author field is not a list of names – ${m.source} lists ${m.authors.slice(0, 3).map(personDisplay).join(', ')}${m.authors.length > 3 ? ' et al.' : ''}`,
+        { field: 'author', current: e.authors.map((p) => `${p.family} ${p.given}`.trim()).join('; '), proposed: m.authors.map(personDisplay).join('; '), proposedPersons: m.authors, source: m.source, url: m.url }, 'high'));
     }
   }
   if (e.fields.title && m.fields.title && !filled.includes('title')) {
     const sim = titleSimilarity(e.fields.title, m.fields.title);
-    if (sim < 0.8) {
+    const problems = titleProblems(e, venues);
+    if (problems.length && sim < 0.9) {
+      // our title is broken (journal name, author list, file name...): the record's title is the fix
+      items.push(review('field-conflict', [e.id],
+        `Your title ${problems.map((p) => TITLE_PROBLEM_TEXT[p]).join('; ')} – the DOI record's title is “${m.fields.title.slice(0, 80)}”`,
+        { field: 'title', current: e.fields.title, proposed: m.fields.title, source: m.source, url: m.url, similarity: sim, brokenTitle: problems }, 'high'));
+    } else if (sim < 0.8) {
       items.push(review('field-conflict', [e.id],
         `Title differs from the DOI record (${Math.round(sim * 100)}% similar) – the DOI may point to another work`,
         { field: 'title', current: e.fields.title, proposed: m.fields.title, source: m.source, url: m.url, similarity: sim }, 'low'));
@@ -76,7 +94,10 @@ export function applyRefresh(e: Entry, m: Mapped): { filled: string[]; items: Re
 
 // ---------------- names ----------------
 
-export interface NameSource { source: 'Crossref' | 'DOI registry' | 'ORCID' | 'OpenAlex'; url: string; given: string; family: string }
+export type SourceName = 'Crossref' | 'DOI registry' | 'ORCID' | 'OpenAlex' | 'OpenAlex (as printed)' | 'your library';
+export interface NameSource { source: SourceName; url: string; given: string; family: string }
+/** One reason for or against a proposed name. weight >= 1 counts; smaller weights are informational. */
+export interface Evidence { sign: '+' | '-'; weight: number; text: string; url?: string }
 export interface NameChange {
   role: 'authors' | 'editors';
   index: number;
@@ -86,11 +107,36 @@ export interface NameChange {
   sources: NameSource[];
   confidence: 'high' | 'medium' | 'low';
   notes: string[];
+  evidence?: Evidence[];
 }
 
 export interface NameFetchers {
   orcid: (id: string) => Promise<{ given: string; family: string; url: string } | null>;
-  openalex: (doi: string) => Promise<{ authorships: OpenAlexAuthorship[]; url: string } | null>;
+  openalex: (doi: string) => Promise<OpenAlexWork | null>;
+  openalexAuthor?: (id: string) => Promise<OpenAlexAuthor | null>;
+  orcidWorks?: (orcid: string) => Promise<Set<string> | null>;
+}
+
+/** Full names already in the library, by "family|first initial", with each occurrence's coauthors. */
+export type NameIndex = Map<string, { given: string; family: string; entryId: string; coauthors: Set<string> }[]>;
+
+const famKey = (family: string) => normalizeForMatch(family).replace(/ /g, '');
+const firstToken = (given: string) => normalizeForMatch(given).split(' ')[0] ?? '';
+
+export function buildNameIndex(entries: Entry[]): NameIndex {
+  const idx: NameIndex = new Map();
+  for (const e of entries) {
+    const fams = e.authors.filter((p) => !p.literal).map((p) => famKey(p.family));
+    e.authors.forEach((p) => {
+      if (p.literal || !p.given || isInitialsOnly(p.given)) return;
+      const ini = initialsOf(p.given)[0];
+      if (!ini) return;
+      const k = `${famKey(p.family)}|${normalizeForMatch(ini)}`;
+      const co = new Set(fams.filter((f) => f !== famKey(p.family)));
+      (idx.get(k) ?? idx.set(k, []).get(k)!).push({ given: p.given, family: p.family, entryId: e.id, coauthors: co });
+    });
+  }
+  return idx;
 }
 
 /** Split an OpenAlex display name using the family name we already know. */
@@ -128,17 +174,44 @@ function swapped(p: Person, s: Person): boolean {
 }
 
 /**
- * Propose expansions of initials-only names (and fixes for swapped given/family order).
- * Uses, in order: the publisher record (Crossref), ORCID records it links to, then OpenAlex.
+ * Does an OpenAlex author profile work in the same research area as this paper?
+ * Returns evidence: a profile that never publishes in the paper's field is probably a
+ * different person who shares the name (e.g. a urologist vs an aerospace engineer).
  */
-export async function proposeNameChanges(e: Entry, mapped: Mapped | null, fx: NameFetchers): Promise<NameChange[]> {
+export function areaEvidence(author: OpenAlexAuthor, work: Area[]): Evidence | null {
+  const w = work[0];
+  if (!w?.field || !author.areas.length) return null;
+  const byField = new Map<string, number>();
+  let total = 0;
+  for (const a of author.areas) { const c = a.count ?? 1; total += c; byField.set(a.field, (byField.get(a.field) ?? 0) + c); }
+  const top = [...author.areas].sort((x, y) => (y.count ?? 1) - (x.count ?? 1))[0];
+  const share = (byField.get(w.field) ?? 0) / (total || 1);
+  const sameDomain = author.areas.some((a) => a.domain === w.domain);
+  const topText = `${top.field}${top.subfield ? ` (${top.subfield})` : ''}`;
+  if (share === 0 && !sameDomain) return { sign: '-', weight: 2, url: author.url, text: `The OpenAlex profile for this name publishes in ${topText}, not ${w.field} – probably a different person with the same name` };
+  if (share === 0) return { sign: '-', weight: 1.5, url: author.url, text: `The OpenAlex profile publishes in ${topText}, never in ${w.field} – may be a different person` };
+  if (share < 0.2) return { sign: '-', weight: 1, url: author.url, text: `The OpenAlex profile mixes research areas (mostly ${topText}; ${Math.round(share * 100)}% ${w.field}) – it may merge several people` };
+  return { sign: '+', weight: 0.5, url: author.url, text: `The OpenAlex profile works in ${w.field} (${Math.round(share * 100)}% of its topics)` };
+}
+
+/**
+ * Propose expansions of initials-only names (and fixes for swapped given/family order).
+ * Sources: the publisher record (Crossref), OpenAlex (name as printed, then profile name),
+ * ORCID, and names already in your library. Each proposal carries evidence for and
+ * against; contradicting evidence (wrong research field, a different first name used
+ * with the same coauthors in your library, disagreeing sources) forces low confidence.
+ */
+export async function proposeNameChanges(e: Entry, mapped: Mapped | null, fx: NameFetchers, libIndex?: NameIndex): Promise<NameChange[]> {
   const changes: NameChange[] = [];
   const doi = normalizeDoi(e.fields.doi || '');
+  let oaWork: OpenAlexWork | null | undefined; // fetched once, lazily
+  const getOa = async () => (oaWork === undefined ? (oaWork = doi ? await fx.openalex(doi).catch(() => null) : null) : oaWork);
+
   for (const role of ['authors', 'editors'] as const) {
     const bib = e[role];
     if (!bib.length || e.rawNames?.[role]) continue;
     const pub = mapped ? (role === 'authors' ? mapped.authors : mapped.editors) : [];
-    const pubSource: NameSource['source'] = mapped?.source === 'Crossref' ? 'Crossref' : 'DOI registry';
+    const pubSource: SourceName = mapped?.source === 'Crossref' ? 'Crossref' : 'DOI registry';
 
     // 1) swapped order (any author), judged against the publisher record
     bib.forEach((p, i) => {
@@ -154,81 +227,145 @@ export async function proposeNameChanges(e: Entry, mapped: Mapped | null, fx: Na
       && !changes.some((c) => c.role === role && c.index === i));
     if (!pending.length) continue;
 
-    const found = new Map<number, { sources: NameSource[]; given: string; family: string; rel: 'exact' | 'extends'; orcid?: string }>();
-    const addSource = (i: number, src: NameSource, rel: 'exact' | 'extends', orcid?: string) => {
-      const cur = found.get(i);
-      if (!cur) { found.set(i, { sources: [src], given: src.given, family: src.family, rel, orcid }); return; }
-      cur.sources.push(src);
-      if (orcid && !cur.orcid) cur.orcid = orcid;
-    };
+    interface Found { sources: NameSource[]; orcid?: string; orcidFromOa?: boolean; oaAuthorId?: string; evidence: Evidence[] }
+    const found = new Map<number, Found>();
+    const get = (i: number): Found => found.get(i) ?? found.set(i, { sources: [], evidence: [] }).get(i)!;
 
     // 2) publisher record
     for (const { p, i } of pending) {
       const m = matchIndex(p, i, pub);
       if (!m) continue;
       const s = pub[m.j];
-      if (s.orcid && !found.get(i)?.orcid) found.set(i, { ...(found.get(i) ?? { sources: [], given: '', family: '', rel: m.rel }), orcid: s.orcid });
-      if (initialsConsistent(p.given, s.given)) addSource(i, { source: pubSource, url: mapped!.url, given: s.given, family: s.family }, m.rel, s.orcid);
+      const f = get(i);
+      if (s.orcid) f.orcid = s.orcid;
+      if (initialsConsistent(p.given, s.given)) {
+        f.sources.push({ source: pubSource, url: mapped!.url, given: s.given, family: s.family });
+        f.evidence.push({ sign: '+', weight: 2, text: 'The publisher record of this paper gives the full name', url: mapped!.url });
+      }
     }
 
-    // 3) OpenAlex for anything unresolved (also gives ORCID iDs)
-    const unresolved = () => pending.filter(({ i }) => !found.get(i)?.sources.length);
-    if (unresolved().length && doi) {
-      const oa = await fx.openalex(doi).catch(() => null);
+    // 3) OpenAlex: name as printed on the paper (strong) or the profile's name (weak); ORCID iDs; author ids
+    if (role === 'authors' && pending.some(({ i }) => !found.get(i)?.sources.length || !found.get(i)?.orcid)) {
+      const oa = await getOa();
       if (oa) {
-        const oaPersons: (Person & { display: string })[] = oa.authorships.map((a) => ({
-          family: '', given: '', display: a.author?.display_name || a.raw_author_name || '',
-          orcid: a.author?.orcid?.match(/\d{4}-\d{4}-\d{4}-\d{3}[\dX]/)?.[0],
-        }));
-        for (const { p, i } of unresolved()) {
-          // match by family name contained in the display name, nearest position
-          let bestJ = -1, split: { given: string; family: string } | null = null;
-          oaPersons.forEach((o, j) => {
-            const sp = splitDisplayName(o.display, p.family);
-            if (sp && (bestJ < 0 || Math.abs(j - i) < Math.abs(bestJ - i))) { bestJ = j; split = sp; }
+        for (const { p, i } of pending) {
+          let bestJ = -1;
+          oa.authorships.forEach((a, j) => {
+            const names = [a.raw_author_name, a.author?.display_name].filter(Boolean) as string[];
+            if (names.some((n) => splitDisplayName(n, p.family)) && (bestJ < 0 || Math.abs(j - i) < Math.abs(bestJ - i))) bestJ = j;
           });
-          if (bestJ < 0 || !split) continue;
-          const sp = split as { given: string; family: string };
-          const o = oaPersons[bestJ];
-          if (o.orcid && !found.get(i)?.orcid) found.set(i, { ...(found.get(i) ?? { sources: [], given: '', family: '', rel: 'exact' }), orcid: o.orcid });
-          if (initialsConsistent(p.given, sp.given)) {
-            addSource(i, { source: 'OpenAlex', url: oa.url, given: sp.given, family: sp.family }, familyRelation(p.family, sp.family) === 'extends' ? 'extends' : 'exact', o.orcid);
+          if (bestJ < 0) continue;
+          const a = oa.authorships[bestJ];
+          const f = get(i);
+          f.oaAuthorId = a.author?.id;
+          const oid = a.author?.orcid?.match(/\d{4}-\d{4}-\d{4}-\d{3}[\dX]/)?.[0];
+          if (oid && !f.orcid) { f.orcid = oid; f.orcidFromOa = true; }
+          if (f.sources.some((x) => x.source === pubSource)) continue; // publisher already settled it
+          const printed = a.raw_author_name ? splitDisplayName(a.raw_author_name, p.family) : null;
+          if (printed && initialsConsistent(p.given, printed.given)) {
+            f.sources.push({ source: 'OpenAlex (as printed)', url: oa.url, ...printed });
+            f.evidence.push({ sign: '+', weight: 1, text: 'The name as printed on the paper (OpenAlex) is the full name', url: oa.url });
+            continue;
+          }
+          const prof = a.author?.display_name ? splitDisplayName(a.author.display_name, p.family) : null;
+          if (prof && initialsConsistent(p.given, prof.given)) {
+            f.sources.push({ source: 'OpenAlex', url: a.author?.id || oa.url, ...prof });
+            f.evidence.push({ sign: '+', weight: 0.5, text: 'OpenAlex links this paper to an author profile with this name (profiles can merge different people)', url: a.author?.id });
           }
         }
       }
     }
 
-    // 4) ORCID records (authoritative, self-maintained by the researcher)
+    // 4) ORCID: the researcher's own record (name, and whether it lists this paper)
     for (const { p, i } of pending) {
       const f = found.get(i);
       if (!f?.orcid) continue;
       const r = await fx.orcid(f.orcid).catch(() => null);
-      if (!r) continue;
-      const rel = familyRelation(p.family, r.family);
-      if (rel !== 'none' && initialsConsistent(p.given, r.given)) addSource(i, { source: 'ORCID', url: r.url, given: r.given, family: r.family }, rel, f.orcid);
+      if (r) {
+        const rel = familyRelation(p.family, r.family);
+        if (rel !== 'none' && initialsConsistent(p.given, r.given)) {
+          f.sources.push({ source: 'ORCID', url: r.url, given: r.given, family: r.family });
+          f.evidence.push({ sign: '+', weight: 1, text: 'ORCID record name matches', url: r.url });
+        } else if (rel === 'none' || !initialsConsistent(p.given, r.given)) {
+          f.evidence.push({ sign: '-', weight: 1.5, text: `The linked ORCID record belongs to “${r.given} ${r.family}”, whose name doesn't fit`, url: r.url });
+        }
+      }
+      if (fx.orcidWorks && doi) {
+        const works = await fx.orcidWorks(f.orcid).catch(() => null);
+        if (works?.has(doi.toLowerCase())) f.evidence.push({ sign: '+', weight: 2, text: 'The ORCID record lists this paper', url: `https://orcid.org/${f.orcid}` });
+        else if (works && works.size) f.evidence.push({ sign: '-', weight: 0.5, text: 'The ORCID record does not list this paper (records are often incomplete)', url: `https://orcid.org/${f.orcid}` });
+      }
     }
 
+    // 5) research-area check of the OpenAlex profile, when the name relies on OpenAlex
+    for (const { i } of pending) {
+      const f = found.get(i);
+      if (!f?.oaAuthorId || !fx.openalexAuthor) continue;
+      const reliesOnOa = f.sources.some((x) => x.source.startsWith('OpenAlex')) || (f.orcidFromOa && f.sources.some((x) => x.source === 'ORCID'));
+      if (!reliesOnOa || f.sources.some((x) => x.source === pubSource)) continue;
+      const oa = await getOa();
+      const prof = await fx.openalexAuthor(f.oaAuthorId).catch(() => null);
+      const ev = prof && oa ? areaEvidence(prof, oa.areas) : null;
+      if (ev) f.evidence.push(ev);
+    }
+
+    // 6) your library: the same person with a full name elsewhere (ideally with shared coauthors)
+    if (libIndex) {
+      const myCo = new Set(bib.filter((x) => !x.literal).map((x) => famKey(x.family)));
+      for (const { p, i } of pending) {
+        const ini = initialsOf(p.given)[0];
+        if (!ini) continue;
+        const occ = (libIndex.get(`${famKey(p.family)}|${normalizeForMatch(ini)}`) ?? [])
+          .filter((o) => o.entryId !== e.id && initialsConsistent(p.given, o.given));
+        if (!occ.length) continue;
+        myCo.delete(famKey(p.family));
+        const shares = (o: typeof occ[number]) => [...o.coauthors].some((c) => myCo.has(c));
+        const f = get(i);
+        const candidate = f.sources[0];
+        if (candidate) {
+          const same = occ.filter((o) => firstToken(o.given) === firstToken(candidate.given));
+          const other = occ.filter((o) => firstToken(o.given) !== firstToken(candidate.given));
+          if (same.length) {
+            const co = same.some(shares);
+            f.evidence.push({ sign: '+', weight: co ? 1.5 : 0.5, text: `Your library has “${same[0].given} ${same[0].family}” in ${same.length} other entr${same.length === 1 ? 'y' : 'ies'}${co ? ', with shared coauthors' : ''}` });
+          } else if (other.length) {
+            const co = other.some(shares);
+            f.evidence.push({ sign: '-', weight: co ? 2 : 1, text: `Your library has “${other[0].given} ${other[0].family}” instead (${other.length} entr${other.length === 1 ? 'y' : 'ies'}${co ? ', with shared coauthors' : ''})` });
+          }
+        } else {
+          // no outside source: propose the library's name only if it is unambiguous and shares coauthors
+          const names = new Set(occ.map((o) => firstToken(o.given)));
+          const withCo = occ.filter(shares);
+          if (names.size === 1 && withCo.length) {
+            f.sources.push({ source: 'your library', url: '', given: withCo[0].given, family: withCo[0].family });
+            f.evidence.push({ sign: '+', weight: 1, text: `Your library has “${withCo[0].given} ${withCo[0].family}” in ${occ.length} other entr${occ.length === 1 ? 'y' : 'ies'} with shared coauthors` });
+          }
+        }
+      }
+    }
+
+    // 7) decide
     for (const { p, i } of pending) {
       const f = found.get(i);
       if (!f?.sources.length) continue;
-      // prefer ORCID's spelling, then publisher, then OpenAlex
-      const order = ['ORCID', 'Crossref', 'DOI registry', 'OpenAlex'];
+      const order: SourceName[] = ['ORCID', 'Crossref', 'DOI registry', 'OpenAlex (as printed)', 'OpenAlex', 'your library'];
       const primary = [...f.sources].sort((a, b) => order.indexOf(a.source) - order.indexOf(b.source))[0];
       const notes: string[] = [];
-      const disagree = f.sources.filter((s) => normalizeForMatch(s.given) !== normalizeForMatch(primary.given));
+      const disagree = f.sources.filter((s) => firstToken(s.given) !== firstToken(primary.given));
       if (disagree.length) notes.push(`Sources disagree: ${f.sources.map((s) => `${s.source} says "${s.given} ${s.family}"`).join('; ')}`);
       const famRel = familyRelation(p.family, primary.family);
       const proposed: Person = { ...p, given: primary.given };
       if (famRel === 'extends') { proposed.family = primary.family; notes.push(`Surname extended from "${p.family}" to "${primary.family}"`); }
-      if (f.orcid) proposed.orcid = f.orcid;
-      const onlyOpenAlex = f.sources.every((s) => s.source === 'OpenAlex');
-      let confidence: NameChange['confidence'] = onlyOpenAlex ? 'medium' : 'high';
-      if (famRel === 'extends' && confidence === 'high') confidence = 'medium';
-      if (disagree.length) confidence = 'low';
+      if (f.orcid && f.sources.some((x) => x.source === 'ORCID')) proposed.orcid = f.orcid;
       if (!f.sources.some((s) => s.source === 'Crossref' || s.source === 'DOI registry')) {
         notes.push('The publisher record only gives initials; the full name comes from other sources – please double-check');
       }
-      changes.push({ role, index: i, kind: 'expand', current: p, proposed, sources: f.sources, confidence, notes });
+      const pos = f.evidence.filter((x) => x.sign === '+').reduce((a, x) => a + x.weight, 0);
+      const neg = f.evidence.filter((x) => x.sign === '-' && x.weight >= 1).reduce((a, x) => a + x.weight, 0);
+      let confidence: NameChange['confidence'] = neg >= 1 || disagree.length ? 'low' : pos >= 2 ? 'high' : pos >= 1 ? 'medium' : 'low';
+      const orcidListsPaper = f.evidence.some((x) => x.sign === '+' && x.text.startsWith('The ORCID record lists'));
+      if (famRel === 'extends' && confidence === 'high' && !orcidListsPaper) confidence = 'medium';
+      changes.push({ role, index: i, kind: 'expand', current: p, proposed, sources: f.sources, confidence, notes, evidence: f.evidence });
     }
   }
   return changes;
@@ -278,19 +415,84 @@ export function scoreHit(e: Entry, w: CrossrefWork): { hit: SearchHit; confidenc
   return { hit, confidence };
 }
 
-export async function searchDoiFor(e: Entry, signal?: AbortSignal): Promise<ReviewItem | null> {
-  const title = e.fields.title;
-  if (!title || title.length < 10) return null;
-  const q = [title, e.authors[0]?.family ?? '', yearOf(e)].filter(Boolean).join(' ');
-  const items = await crossrefSearch(normalizeForMatch(q), 3, signal);
-  let best: { hit: SearchHit; confidence: 'high' | 'medium' } | null = null;
-  for (const w of items) {
-    const s = scoreHit(e, w);
-    if (s.confidence && (!best || s.hit.similarity > best.hit.similarity)) best = { hit: s.hit, confidence: s.confidence };
+/**
+ * Score a hit without using the title (for entries whose title is broken).
+ * Requires the first author; then counts year, venue, volume, first page and second author.
+ */
+export function scoreHitNoTitle(e: Entry, w: CrossrefWork): { hit: SearchHit; confidence: 'high' | 'medium' | null; matched: string[] } {
+  const authors = (w.author ?? []).map(crossrefPerson);
+  const mine = realAuthors(e);
+  const matched: string[] = [];
+  const has = (p?: Person) => !!p && authors.some((a) => familyRelation(p.family, a.family) !== 'none');
+  const firstOk = has(mine[0]);
+  if (firstOk) matched.push('first author');
+  if (mine.length > 1 && has(mine[1])) matched.push('second author');
+  const wy = String(w.issued?.['date-parts']?.[0]?.[0] ?? '');
+  const ey = yearOf(e);
+  if (ey && wy && Math.abs(+ey - +wy) <= 1) matched.push('year');
+  const venue = e.fields.journal || e.fields.booktitle || '';
+  const wc = w['container-title']?.[0] ?? '';
+  if (venue && wc && titleSimilarity(venue, wc) >= 0.8) matched.push('journal');
+  if (e.fields.volume && w.volume && normalizeForMatch(e.fields.volume) === normalizeForMatch(w.volume)) matched.push('volume');
+  const fp = (s?: string) => normalizeForMatch(s ?? '').split(' ')[0];
+  if (e.fields.pages && w.page && fp(e.fields.pages) && fp(e.fields.pages) === fp(w.page)) matched.push('first page');
+  const extra = matched.length - (firstOk ? 1 : 0);
+  const confidence = !firstOk ? null : extra >= 3 ? 'high' : extra >= 2 ? 'medium' : null;
+  const hit: SearchHit = {
+    doi: w.DOI, title: w.title?.[0] ?? '', year: wy, container: wc, similarity: 0, crossrefScore: w.score,
+    authors: authors.slice(0, 4).map((a) => personDisplay(a)).join(', ') + (authors.length > 4 ? ' et al.' : ''),
+  };
+  return { hit, confidence, matched };
+}
+
+/** Title problems that make the title useless for searching. */
+const UNSEARCHABLE: TitleProblem[] = ['journal-name', 'file-name', 'placeholder', 'too-short', 'citation-fragment'];
+
+/** Authors usable for matching (junk and title-word "authors" removed). */
+function realAuthors(e: Entry): Person[] {
+  const bad = new Set(junkAuthorIndexes(e));
+  return e.authors.filter((p, i) => !p.literal && !bad.has(i));
+}
+
+export async function searchDoiFor(e: Entry, signal?: AbortSignal, venues: Set<string> = new Set()): Promise<ReviewItem | null> {
+  const title = e.fields.title || '';
+  const problems = titleProblems(e, venues);
+  const titleUsable = title.length >= 10 && !problems.some((p) => UNSEARCHABLE.includes(p));
+  if (titleUsable) {
+    const fa = realAuthors(e)[0];
+    const q = [title, fa?.family ?? '', yearOf(e)].filter(Boolean).join(' ');
+    const items = await crossrefSearch(normalizeForMatch(q), 3, signal);
+    let best: { hit: SearchHit; confidence: 'high' | 'medium' } | null = null;
+    for (const w of items) {
+      const s = scoreHit(e, w);
+      if (s.confidence && (!best || s.hit.similarity > best.hit.similarity)) best = { hit: s.hit, confidence: s.confidence };
+    }
+    if (best) {
+      return review('doi-suggestion', [e.id], `Possible DOI ${best.hit.doi} (${Math.round(best.hit.similarity * 100)}% title match)`,
+        { ...best.hit }, best.confidence);
+    }
+    if (!problems.length) return null;
   }
-  if (!best) return null;
-  return review('doi-suggestion', [e.id], `Possible DOI ${best.hit.doi} (${Math.round(best.hit.similarity * 100)}% title match)`,
-    { ...best.hit }, best.confidence);
+  // title-free search: authors + venue + year, judged on everything except the title
+  const mine = realAuthors(e);
+  const year = yearOf(e);
+  const venue = latexToUnicode(e.fields.journal || e.fields.booktitle || '');
+  if (!mine.length || (!year && !venue)) return null;
+  const items = await crossrefSearchFields({
+    author: mine.slice(0, 2).map((p) => latexToUnicode(p.family)).join(' '),
+    container: venue || undefined,
+    bibliographic: [e.fields.volume, e.fields.pages?.split(/[-–]/)[0]].filter(Boolean).join(' ') || undefined,
+    year: year || undefined,
+  }, 5, signal);
+  let best: ReturnType<typeof scoreHitNoTitle> | null = null;
+  for (const w of items) {
+    const s = scoreHitNoTitle(e, w);
+    if (s.confidence && (!best || s.matched.length > best.matched.length)) best = s;
+  }
+  if (!best || !best.confidence) return null;
+  return review('doi-suggestion', [e.id],
+    `Possible DOI ${best.hit.doi} – found without the title (matched ${best.matched.join(', ')}); its title is “${best.hit.title.slice(0, 70)}”`,
+    { ...best.hit, matched: best.matched, titleFree: true }, best.confidence);
 }
 
 // ---------------- runner ----------------
@@ -301,7 +503,24 @@ export interface Progress { job: JobKind; done: number; total: number; errors: n
 export const defaultFetchers: NameFetchers = {
   orcid: (id) => orcidName(id),
   openalex: (doi) => openAlexAuthorships(doi),
+  openalexAuthor: (id) => openAlexAuthor(id),
+  orcidWorks: (id) => orcidWorkDois(id),
 };
+
+// names already in the library, rebuilt when the library changes size or after edits (cheap: one pass)
+let nameCache: { lib: Library; key: string; idx: NameIndex } | null = null;
+export function nameIndexFor(lib: Library): NameIndex {
+  const key = `${lib.entries.length}|${lib.meta.modified}`;
+  if (!nameCache || nameCache.lib !== lib || nameCache.key !== key) nameCache = { lib, key, idx: buildNameIndex(lib.entries) };
+  return nameCache.idx;
+}
+
+// journal names known in the library, recomputed only when the library size changes
+let venueCache: { lib: Library; n: number; set: Set<string> } | null = null;
+function venuesFor(lib: Library): Set<string> {
+  if (!venueCache || venueCache.lib !== lib || venueCache.n !== lib.entries.length) venueCache = { lib, n: lib.entries.length, set: venueSet(lib.entries) };
+  return venueCache.set;
+}
 
 /** Entries that a job would process (not yet done, or all if force). */
 export function jobTargets(lib: Library, job: JobKind, force = false): Entry[] {
@@ -309,7 +528,7 @@ export function jobTargets(lib: Library, job: JobKind, force = false): Entry[] {
     if (!force && lib.jobs[e.id]?.[job]) return false;
     const doi = normalizeDoi(e.fields.doi || '');
     if (job === 'refresh') return !!doi && !looksTruncated(doi);
-    return !doi && !!e.fields.title;
+    return !doi && (!!e.fields.title || (e.authors.length > 0 && !!usableYear(e)));
   });
 }
 
@@ -317,7 +536,7 @@ export function jobTargets(lib: Library, job: JobKind, force = false): Entry[] {
 export async function processEntry(lib: Library, e: Entry, job: JobKind, fx: NameFetchers = defaultFetchers, signal?: AbortSignal): Promise<ReviewItem[]> {
   const out: ReviewItem[] = [];
   if (job === 'search') {
-    const it = await searchDoiFor(e, signal);
+    const it = await searchDoiFor(e, signal, venuesFor(lib));
     if (it) out.push(it);
   } else {
     const doi = normalizeDoi(e.fields.doi || '')!;
@@ -325,10 +544,10 @@ export async function processEntry(lib: Library, e: Entry, job: JobKind, fx: Nam
     if (!res) {
       out.push(review('doi-broken', [e.id], `DOI ${doi} was not found at Crossref or doi.org`, { value: doi, notFound: true }, 'high'));
     } else {
-      const { items } = applyRefresh(e, res.mapped);
+      const { items } = applyRefresh(e, res.mapped, venuesFor(lib));
       out.push(...items);
       attachOrcids(e, res.mapped);
-      const changes = await proposeNameChanges(e, res.mapped, fx);
+      const changes = await proposeNameChanges(e, res.mapped, fx, nameIndexFor(lib));
       const ni = nameReviewItem(e, changes);
       if (ni) out.push(ni);
     }

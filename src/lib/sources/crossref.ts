@@ -44,6 +44,20 @@ export async function crossrefSearch(query: string, rows = 3, signal?: AbortSign
   return res?.message?.items ?? [];
 }
 
+/** Field-specific search, used when the title is unusable. Year filter allows ±1. */
+export async function crossrefSearchFields(p: { author?: string; container?: string; bibliographic?: string; year?: string }, rows = 5, signal?: AbortSignal): Promise<CrossrefWork[]> {
+  const sel = 'DOI,title,author,issued,container-title,type,score,page,volume,issue,publisher';
+  const qs: string[] = [];
+  if (p.bibliographic) qs.push(`query.bibliographic=${encodeURIComponent(p.bibliographic)}`);
+  if (p.author) qs.push(`query.author=${encodeURIComponent(p.author)}`);
+  if (p.container) qs.push(`query.container-title=${encodeURIComponent(p.container)}`);
+  if (p.year) qs.push(`filter=from-pub-date:${+p.year - 1},until-pub-date:${+p.year + 1}`);
+  if (!qs.length) return [];
+  const url = `https://api.crossref.org/works?${qs.join('&')}&rows=${rows}&select=${sel}${mailto() ? '&' + mailto() : ''}`;
+  const res = await getJson<{ message: { items: CrossrefWork[] } }>(queryLimiter, url, { signal });
+  return res?.message?.items ?? [];
+}
+
 /** doi.org content negotiation: works for DataCite, mEDRA, JaLC... (not just Crossref). */
 export async function cslFromDoiOrg(doi: string, signal?: AbortSignal): Promise<Record<string, unknown> | null> {
   return getJson<Record<string, unknown>>(doiOrgLimiter, doiUrl(doi), {
