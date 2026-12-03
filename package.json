@@ -1,0 +1,33 @@
+{
+  "name": "airbib",
+  "version": "0.1.0",
+  "description": "Personal BibTeX reference manager that stores your library in your own Google Drive",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RodViguera/airbib.git"
+  },
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/RodViguera/airbib/issues"
+  },
+  "homepage": "https://github.com/RodViguera/airbib#readme",
+  "dependencies": {
+    "@citation-js/core": "^0.9.0",
+    "@citation-js/plugin-csl": "^0.9.0",
+    "preact": "^11.2.0"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.6",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  },
+  "private": true,
+  "type": "module"
+}

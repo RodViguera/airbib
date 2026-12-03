@@ -1,0 +1,39 @@
+# airbib
+
+A small personal reference manager that runs entirely in your browser. Your library is kept in **your own Google Drive**. There is no server, no account with us, and no database of ours.
+
+- **Add by DOI.** Paste a DOI, a doi.org link, or a reference line copied from a bibliography. The metadata comes from Crossref, with doi.org content negotiation as a fallback for DataCite and other registries.
+- **Import and clean up a `.bib` file.** Safe formatting fixes are applied automatically. Everything else goes to a **review queue**, and nothing is merged or overwritten without your click.
+- **Author names.** Names given only as initials are expanded using the publisher record, ORCID and OpenAlex. Each expanded name keeps a ⚠ marker with links to the sources it came from, until you mark it as verified.
+- **Duplicates.** Possible duplicates are detected (same DOI, similar titles, same key) and shown side by side for you to decide.
+- **Export.** `.bib` for LaTeX/Overleaf (your citation keys are preserved), a formatted bibliography to paste into Word or Google Docs (APA, IEEE, AIAA, Vancouver and more), and CSL-JSON.
+
+## Use
+
+Open https://rodviguera.github.io/airbib/. The app works locally in the browser straight away. Click **Connect Google Drive** to store the library in a Drive folder called `airbib`.
+
+**Settings** (stored only in this browser, never written to Drive):
+- Your e-mail. Crossref gives faster, "polite" access to callers who identify themselves.
+- An OpenAlex API key (optional). It is used only to look up author names.
+
+## Security and privacy
+
+- The app requests only the `drive.file` Google permission. It can see **only the files it created**, not the rest of your Drive.
+- The Google access token is kept in memory and lasts at most one hour. It is never stored.
+- No secret exists in this repository. The OAuth client ID in `.env` is public by design and is restricted to this site's address.
+- Metadata from the internet is always shown as text, never as HTML. A Content-Security-Policy blocks scripts from anywhere except this site and Google's sign-in script.
+
+## Develop
+
+```sh
+npm install
+npm run dev     # http://localhost:5173
+npm test
+npm run build
+```
+
+Pushing to `main` deploys to GitHub Pages through `.github/workflows/pages.yml`.
+
+## Licences
+
+The airbib code is MIT. Citation formatting uses [citeproc-js](https://github.com/Juris-M/citeproc-js), used unmodified under CPAL-1.0 through [citation-js](https://citation.js.org) (MIT) and loaded as a separate chunk. Citation styles come from the [CSL project](https://citationstyles.org) (CC BY-SA 3.0).
