@@ -55,6 +55,9 @@ export interface Settings {
   driveConnectedOnce: boolean;
   /** library meta.modified value last known to be identical on Drive (to tell who changed what after a reload) */
   lastSyncedModified: string;
+  /** Overleaf download link of the published .bib (same link after every update) */
+  bibUrl: string;
+  bibPublishedAt: string;
 }
 
 export const DEFAULT_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '';
@@ -66,6 +69,7 @@ export function loadSettings(): Settings {
     email: s.email ?? '', openAlexKey: s.openAlexKey ?? '', googleClientId: s.googleClientId || DEFAULT_CLIENT_ID,
     style: s.style ?? 'apa', driveConnectedOnce: s.driveConnectedOnce ?? false,
     lastSyncedModified: s.lastSyncedModified ?? '',
+    bibUrl: s.bibUrl ?? '', bibPublishedAt: s.bibPublishedAt ?? '',
   };
 }
 
@@ -247,6 +251,45 @@ export class Drive {
   }
 
   folderUrl() { return this.folderId ? `https://drive.google.com/drive/folders/${this.folderId}` : ''; }
+
+  /**
+   * Write the BibTeX export to a fixed file next to the library JSON, overwriting it in place so
+   * its file id, and so its download link, never changes. The file is made readable by anyone
+   * with the link (read-only) so Overleaf can fetch it; edit access stays with the owner.
+   * Errors propagate to the caller, which shows them; nothing is retried silently.
+   */
+  async publishBib(text: string): Promise<{ id: string; url: string; created: boolean }> {
+    const folder = await this.ensureFolder();
+    const blob = new Blob([text], { type: 'text/plain' });
+    const existing = await this.findOne(`name='${BIB_FILE}' and '${folder}' in parents`);
+    let id: string, created = false;
+    if (existing) {
+      id = existing.id;
+      await this.api(`https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=media&fields=id`, {
+        method: 'PATCH', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: blob,
+      });
+    } else {
+      id = await this.createFile(BIB_FILE, 'text/plain', blob, folder);
+      created = true;
+    }
+    await this.ensureLinkReadable(id);
+    return { id, url: bibDownloadUrl(id), created };
+  }
+
+  /** Add an "anyone with the link: reader" permission unless one exists already. */
+  private async ensureLinkReadable(id: string): Promise<void> {
+    const res = await this.api(`https://www.googleapis.com/drive/v3/files/${id}?fields=permissions(type,role)`);
+    const perms = ((await res.json()) as { permissions?: { type: string; role: string }[] }).permissions ?? [];
+    if (perms.some((p) => p.type === 'anyone')) return;
+    await this.api(`https://www.googleapis.com/drive/v3/files/${id}/permissions?fields=id`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role: 'reader', type: 'anyone', allowFileDiscovery: false }),
+    });
+  }
 }
+
+const BIB_FILE = 'airbib-library.bib';
+/** Direct-download form of a Drive link (the normal share link opens a viewer page instead). */
+export const bibDownloadUrl = (id: string) => `https://drive.google.com/uc?export=download&id=${encodeURIComponent(id)}`;
 
 export const pdfUrl = (driveId: string) => `https://drive.google.com/file/d/${encodeURIComponent(driveId)}/view`;

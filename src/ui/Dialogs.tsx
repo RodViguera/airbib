@@ -5,7 +5,7 @@ import { download, KIND_LABEL } from './util';
 import { importBibtex, type ImportReport } from '../lib/cleanup';
 import { libraryToBibtex, emptyLibrary, type Library } from '../lib/model';
 import { STYLES, formatBibliography, formatCitation, copyRich, entryToCsl } from '../lib/csl';
-import { migrate } from '../lib/storage';
+import { migrate, AuthExpiredError } from '../lib/storage';
 import { restoreEntries } from '../lib/actions';
 
 function Modal(props: { title: string; onClose: () => void; children: ComponentChildren; wide?: boolean }) {
@@ -136,6 +136,7 @@ export function ExportDialog(props: { ids: string[] | null; onClose: () => void 
           <button onClick={copyKeys}>Copy \cite{'{…}'}</button>
         </div>
         <p class="muted small">In Overleaf: upload the .bib (or replace the existing one). Keys are unchanged from your library.</p>
+        <PublishBib />
         <h4>For Word / Google Docs</h4>
         <div class="row wrap">
           <select value={style} onChange={(ev) => { const v = (ev.target as HTMLSelectElement).value; setStyle(v); store.updateSettings({ style: v }); }}>
@@ -151,6 +152,43 @@ export function ExportDialog(props: { ids: string[] | null; onClose: () => void 
         </div>
       </div>
     </Modal>
+  );
+}
+
+/** Overwrites airbib/airbib-library.bib on Drive with the whole library; the link stays the same. */
+function PublishBib() {
+  const s = useStore();
+  const [busy, setBusy] = useState(false);
+  const total = s.lib.entries.length;
+  const url = s.settings.bibUrl;
+  const at = s.settings.bibPublishedAt ? new Date(s.settings.bibPublishedAt) : null;
+
+  const publish = async () => {
+    if (!s.drive?.fileId) return;
+    if (!url && !confirm('This saves airbib-library.bib in your Drive airbib folder and makes it readable (not editable) by anyone who has the link, so Overleaf can fetch it. Continue?')) return;
+    setBusy(true);
+    try {
+      const r = await s.drive.publishBib(libraryToBibtex(s.lib.entries));
+      store.updateSettings({ bibUrl: r.url, bibPublishedAt: new Date().toISOString() });
+      store.toast(r.created ? 'airbib-library.bib created on Drive – copy the link into Overleaf once' : 'airbib-library.bib updated on Drive – click Refresh on the file in Overleaf', 'ok');
+    } catch (e) {
+      // Expired token: the click already started a renewal, so asking for one more click is the recovery.
+      store.toast(e instanceof AuthExpiredError ? 'Google session renewed – click Publish again' : `Could not publish the .bib: ${(e as Error).message}`, 'error');
+    }
+    setBusy(false);
+  };
+  const copy = async () => { await navigator.clipboard.writeText(url); store.toast('Link copied – in Overleaf: New file › From external URL', 'ok'); };
+
+  if (!s.drive?.fileId) return <p class="muted small">Connect Google Drive to publish a .bib that Overleaf can link to.</p>;
+  return (
+    <div class="stack">
+      <div class="row wrap">
+        <button disabled={busy} onClick={publish}>{busy ? 'Publishing…' : `Publish .bib to Drive (all ${total})`}</button>
+        {url && <button class="small" onClick={copy}>Copy Overleaf link</button>}
+        {at && <span class="muted small">Last published {at.toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</span>}
+      </div>
+      <p class="muted small">Always the whole library, whatever is selected here. The file is overwritten in place, so the link never changes; in Overleaf add it once (New file › From external URL, name it <code>bib.bib</code>) and click Refresh after each publish.</p>
+    </div>
   );
 }
 
