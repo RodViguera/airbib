@@ -239,7 +239,7 @@ export function SettingsDialog(props: { onClose: () => void }) {
           <label class="small filebtn">Restore backup… <input type="file" accept=".json" onChange={(e) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) void restore(f); }} /></label>
           <button class="small danger" onClick={() => { if (confirm('Erase the library stored in this browser? (Drive copy is not touched.)')) { store.lib = emptyLibrary(); store.commit(); } }}>Clear local library</button>
         </div>
-        <p class="muted small">airbib is MIT-licensed. Citation formatting uses citeproc-js (CPAL-1.0) and CSL styles (CC BY-SA 3.0) from the Citation Style Language project. Metadata from Crossref, doi.org, ORCID and OpenAlex.</p>
+        <p class="muted small">airbib is MIT-licensed. Citation formatting uses citeproc-js (CPAL-1.0) and CSL styles (CC BY-SA 3.0) from the Citation Style Language project. Metadata from Crossref, doi.org, ORCID and OpenAlex. <a href="./privacy.html" target="_blank" rel="noopener">Privacy policy</a> · <a href="https://github.com/RodViguera/airbib" target="_blank" rel="noopener noreferrer">Source code</a></p>
       </div>
     </Modal>
   );

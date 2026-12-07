@@ -82,6 +82,7 @@ export function App() {
             ))}
             {!tags.length && <p class="muted small">Tags appear here once entries have keywords.</p>}
           </div>
+          <p class="side-foot small"><a href="./privacy.html" target="_blank" rel="noopener">Privacy policy</a> · <a href="https://github.com/RodViguera/airbib" target="_blank" rel="noopener noreferrer">Source</a></p>
         </nav>
         <main class="main">
           {view.name === 'library'
