@@ -6,6 +6,7 @@ import { importBibtex, type ImportReport } from '../lib/cleanup';
 import { libraryToBibtex, emptyLibrary, type Library } from '../lib/model';
 import { STYLES, formatBibliography, formatCitation, copyRich, entryToCsl } from '../lib/csl';
 import { migrate } from '../lib/storage';
+import { restoreEntries } from '../lib/actions';
 
 function Modal(props: { title: string; onClose: () => void; children: ComponentChildren; wide?: boolean }) {
   return (
@@ -186,6 +187,14 @@ export function SettingsDialog(props: { onClose: () => void }) {
         {s.drive?.fileId ? (
           <div class="row"><span class="small">Connected – library file <code>airbib/airbib-library.json</code></span><button class="small" onClick={() => store.disconnectDrive()}>Disconnect</button></div>
         ) : <p class="small muted">Not connected. Use “Connect Google Drive” in the top bar.</p>}
+        <h4>Deleted entries</h4>
+        {(s.lib.trash?.length ?? 0) > 0 ? (
+          <div class="row wrap">
+            <span class="small">{s.lib.trash!.length} deleted entries are kept in the bin (latest {new Date(s.lib.trash![s.lib.trash!.length - 1].at).toLocaleString()}).</span>
+            <button class="small" onClick={() => { const n = restoreEntries(s.lib); store.commit(); store.toast(`Restored ${n} entries`, 'ok'); }}>Restore all</button>
+            <button class="small danger" onClick={() => { if (confirm('Empty the bin? Those entries will be gone for good.')) { s.lib.trash = []; store.commit(); } }}>Empty bin</button>
+          </div>
+        ) : <p class="small muted">The bin is empty.</p>}
         <h4>Backups</h4>
         <div class="row wrap">
           <button class="small" onClick={() => download(`airbib-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(s.lib), 'application/json')}>Download full backup (JSON)</button>

@@ -52,6 +52,16 @@ export function acceptItem(lib: Library, it: ReviewItem, override?: Record<strin
     case 'title-check':
       if (typeof d.newValue === 'string' && d.newValue.trim()) e.fields.title = d.newValue.trim();
       break;
+    case 'key-format': {
+      // recompute at accept time: other renames (e.g. in a bulk accept) may have taken the key meanwhile
+      const taken = new Set(lib.entries.filter((x) => x.id !== e.id).map((x) => x.key.toLowerCase()));
+      const wanted = typeof d.newValue === 'string' && d.newValue.trim() ? d.newValue.trim() : uniqueKey(baseKey(e), taken);
+      if (taken.has(wanted.toLowerCase())) throw new Error(`The key ${wanted} is already used`);
+      renameKey(e, wanted);
+      lib.review = lib.review.filter((r) => r.kind !== 'duplicate-key');
+      lib.review.push(...duplicateKeyItems(lib.entries));
+      break;
+    }
     case 'author-check': {
       const drop = new Set(d.drop as number[]);
       e.authors = e.authors.filter((_, i) => !drop.has(i));
@@ -114,10 +124,7 @@ export function applyKeyRenames(lib: Library, it: ReviewItem, renames: Record<st
   const m = byId(lib);
   for (const [id, key] of Object.entries(renames)) {
     const e = m.get(id);
-    if (e && key && key !== e.key) {
-      e.fields.ids = mergeIds(e.fields.ids, [e.key]); // biblatex alias so old \cite keys keep working there
-      e.key = key; touch(lib, e);
-    }
+    if (e && key && key !== e.key) { renameKey(e, key); touch(lib, e); }
   }
   removeItem(lib, it.id);
   lib.review = lib.review.filter((r) => r.kind !== 'duplicate-key');
@@ -135,6 +142,16 @@ export function suggestRenames(lib: Library, it: ReviewItem): Record<string, str
     taken.add(k); out[id] = k;
   });
   return out;
+}
+
+/** Rename an entry's key, keeping the old one as a biblatex alias (ids) so existing \cite commands still work there. */
+export function renameKey(e: Entry, key: string) {
+  if (!key || key === e.key) return;
+  e.fields.ids = mergeIds(e.fields.ids, [e.key]);
+  // an alias equal to the new key would be circular
+  e.fields.ids = e.fields.ids.split(',').map((x) => x.trim()).filter((x) => x && x !== key).join(', ');
+  if (!e.fields.ids) delete e.fields.ids;
+  e.key = key;
 }
 
 function mergeIds(existing: string | undefined, add: string[]): string {
@@ -196,6 +213,32 @@ export function deleteEntries(lib: Library, ids: string[]) {
   lib.review = lib.review.filter((r) => r.kind !== 'duplicate-key');
   lib.review.push(...duplicateKeyItems(lib.entries));
   touch(lib);
+}
+
+const TRASH_LIMIT = 3000;
+
+/** Delete entries but keep them in the library's bin so the deletion can be undone. */
+export function trashEntries(lib: Library, ids: string[]) {
+  const set = new Set(ids);
+  const at = now();
+  const gone = lib.entries.filter((e) => set.has(e.id));
+  lib.trash = [...(lib.trash ?? []), ...gone.map((entry) => ({ entry, at }))].slice(-TRASH_LIMIT);
+  deleteEntries(lib, ids);
+}
+
+/** Put entries back from the bin (all if ids omitted). Returns how many were restored. */
+export function restoreEntries(lib: Library, ids?: string[]): number {
+  const want = ids ? new Set(ids) : null;
+  const back = (lib.trash ?? []).filter((t) => !want || want.has(t.entry.id));
+  if (!back.length) return 0;
+  const present = new Set(lib.entries.map((e) => e.id));
+  lib.entries.push(...back.map((t) => t.entry).filter((e) => !present.has(e.id)));
+  lib.trash = (lib.trash ?? []).filter((t) => want && !want.has(t.entry.id));
+  // their review items were dropped on deletion: rebuild checks, keys and duplicates
+  runChecks(lib, back.map((t) => t.entry.id));
+  rescanDuplicates(lib);
+  touch(lib);
+  return back.length;
 }
 
 /** Re-scan the whole library for duplicates (keeps user decisions). */

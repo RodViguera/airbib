@@ -131,3 +131,9 @@ table.diff, table.dup { border-collapse: collapse; width: 100%; font-size: 13px;
 }
 .pname.struck { text-decoration: line-through; color: var(--err); }
 .ev { font-size: 12px; } .ev.pos { color: var(--ok); } .ev.neg { color: var(--err); font-weight: 600; } .ev a { color: inherit; }
+.toast.has-action { pointer-events: auto; display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.toast-btn { background: transparent; color: inherit; border-color: currentColor; }
+.selbox { margin: 0 6px 0 0; vertical-align: middle; }
+.card.selected { border-color: var(--err); background: color-mix(in srgb, var(--err) 5%, var(--panel)); }
+.selbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 10px; padding: 6px 8px; border: 1px dashed var(--line); border-radius: 8px; position: sticky; top: 0; z-index: 2; background: var(--bg); }
+.selbar.active { border-color: var(--err); border-style: solid; }

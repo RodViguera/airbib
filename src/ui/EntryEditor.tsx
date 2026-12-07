@@ -6,7 +6,8 @@ import { entryToBibtex, splitTags } from '../lib/model';
 import type { Person } from '../lib/names';
 import { parseAuthors, personDisplay } from '../lib/names';
 import { baseKey, uniqueKey } from '../lib/keys';
-import { deleteEntries, verifyNames } from '../lib/actions';
+import { verifyNames } from '../lib/actions';
+import { deleteWithUndo } from './ReviewView';
 import { processEntry } from '../lib/enrich';
 import { normalizeDoi, doiUrl } from '../lib/doi';
 import { pdfUrl } from '../lib/storage';
@@ -182,7 +183,7 @@ export function EntryEditor(props: { id: string; onClose: () => void; onOpen: (i
           <button class="small" onClick={copyBib}>Copy BibTeX</button>
           <button class="small" onClick={copyRef}>Copy reference</button>
           <div class="spacer" />
-          <button class="small danger" onClick={() => { if (confirm(`Delete ${d.key}?`)) { deleteEntries(s.lib, [d.id]); store.commit(); props.onClose(); } }}>Delete</button>
+          <button class="small danger" onClick={() => { if (confirm(`Delete ${d.key}?`)) { deleteWithUndo([d.id]); props.onClose(); } }}>Delete</button>
         </div>
         <details class="small">
           <summary>BibTeX preview</summary>

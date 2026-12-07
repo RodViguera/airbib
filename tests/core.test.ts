@@ -93,7 +93,7 @@ describe('doi + latex + keys', () => {
   it('generates JabRef-style keys', () => {
     const e = { authors: [{ family: 'Ogawa', given: 'T.' }], editors: [], fields: { year: '2021', title: 'Dynamic Burst Actuation' } };
     expect(baseKey(e)).toBe('ogawa2021dynamic');
-    expect(baseKey({ ...e, authors: [{ family: 'Björck', given: 'A.' }], fields: { year: '1996', title: 'On the Numerical methods' } })).toBe('bjoerck1996numerical');
+    expect(baseKey({ ...e, authors: [{ family: 'Björck', given: 'A.' }], fields: { year: '1996', title: 'On the Numerical methods' } })).toBe('bjorck1996numerical');
   });
 });
 

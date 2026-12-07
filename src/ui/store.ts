@@ -20,7 +20,7 @@ export type SyncState =
   | { kind: 'conflict'; message: string }
   | { kind: 'expired' };
 
-export interface Toast { id: number; text: string; tone: 'info' | 'error' | 'ok' }
+export interface Toast { id: number; text: string; tone: 'info' | 'error' | 'ok'; action?: { label: string; run: () => void } }
 
 /** Renew the token when less than this much time is left (Google tokens last ~1 hour). */
 const RENEW_MARGIN_MS = 10 * 60 * 1000;
@@ -215,12 +215,14 @@ class Store {
     this.updateSettings({ driveConnectedOnce: false });
   }
 
-  toast(text: string, tone: Toast['tone'] = 'info') {
+  toast(text: string, tone: Toast['tone'] = 'info', action?: Toast['action']) {
     const id = Date.now() + Math.random();
-    this.toasts = [...this.toasts, { id, text, tone }];
+    this.toasts = [...this.toasts, { id, text, tone, action }];
     this.emit();
-    setTimeout(() => { this.toasts = this.toasts.filter((t) => t.id !== id); this.emit(); }, tone === 'error' ? 9000 : 4500);
+    setTimeout(() => this.dismissToast(id), action ? 15000 : tone === 'error' ? 9000 : 4500);
   }
+
+  dismissToast(id: number) { this.toasts = this.toasts.filter((t) => t.id !== id); this.emit(); }
 }
 
 export const store = new Store();

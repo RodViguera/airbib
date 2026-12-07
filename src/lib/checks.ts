@@ -5,14 +5,15 @@ import type { Entry, Library, ReviewItem } from './model';
 import { review, reviewSignature } from './model';
 import { latexToUnicode, normalizeForMatch } from './latex';
 import { normalizeDoi, DOI_RE, looksTruncated } from './doi';
-import { isPlausibleYear, yearHints, YEAR_MIN, yearMax } from './years';
+import { isPlausibleYear, usableYear, yearHints, YEAR_MIN, yearMax } from './years';
+import { acceptableBases, baseKey, keyFollowsPattern, uniqueKey } from './keys';
 import type { Person } from './names';
 
 /** Bump when checks change, so existing libraries get re-checked once. */
-export const CHECKS_VERSION = 2;
+export const CHECKS_VERSION = 3;
 
 /** Kinds owned by this module (replaced wholesale when an entry is re-checked). */
-export const CHECK_KINDS = ['field-check', 'title-check', 'author-check'] as const;
+export const CHECK_KINDS = ['field-check', 'title-check', 'author-check', 'key-format'] as const;
 
 // ---------------- titles ----------------
 
@@ -120,9 +121,37 @@ export function doisElsewhere(e: Entry): { doi: string; field: string }[] {
   return out;
 }
 
+// ---------------- citation key format ----------------
+
+/**
+ * Key should be surname + year + first significant title word, lowercase.
+ * Skipped when the entry lacks a usable first author, year or title (a key can't be built);
+ * low confidence when the title or first author is itself suspect (the key would inherit the junk).
+ * `taken` = all keys in the library.
+ */
+export function keyCheck(e: Entry, venues: Set<string>, taken: Set<string>): ReviewItem | null {
+  if (e.rawNames?.authors) return null;                // malformed author list pending
+  const first = e.authors[0] ?? e.editors[0];
+  if (!first || !first.family.trim() || first.family === 'others') return null;
+  if (e.authors.length && junkAuthorIndexes(e).includes(0)) return null;
+  if (!usableYear(e) || !(e.fields.title || '').trim()) return null;
+  const base = baseKey(e);
+  if (acceptableBases(e).some((b) => keyFollowsPattern(e.key, b))) return null;
+  // compare case-insensitively: keys are being lowercased, so "fooA" and "fooa" would collide
+  const others = new Set([...taken].map((k) => k.toLowerCase())); others.delete(e.key.toLowerCase());
+  const proposed = uniqueKey(base, others);
+  const reasons: string[] = [];
+  const tp = titleProblems(e, venues);
+  if (tp.length) reasons.push(`the title ${tp.map((p) => TITLE_PROBLEM_TEXT[p]).join('; ')}`);
+  if (first.literal) reasons.push('the first author is an organisation');
+  const caseOnly = e.key.toLowerCase() === proposed;
+  return review('key-format', [e.id], `Key ${e.key} → ${proposed}${caseOnly ? ' (lowercase)' : ''}`,
+    { current: e.key, base, proposed, reasons }, reasons.length ? 'low' : 'high');
+}
+
 // ---------------- running the checks ----------------
 
-export function entryChecks(e: Entry, venues: Set<string>): ReviewItem[] {
+export function entryChecks(e: Entry, venues: Set<string>, taken: Set<string> = new Set()): ReviewItem[] {
   const items: ReviewItem[] = [];
 
   // year
@@ -174,12 +203,16 @@ export function entryChecks(e: Entry, venues: Set<string>): ReviewItem[] {
     items.push(review('field-check', [e.id], `Another DOI (${found[0].doi}) appears in the ${found[0].field} field – check that ${own} is the right one`,
       { field: 'doi', value: e.fields.doi, message: 'Two different DOIs: one in the doi field, one elsewhere.', suggestion: found[0].doi, suggestionSource: `${found[0].field} field` }, 'low'));
   }
+
+  const k = keyCheck(e, venues, taken);
+  if (k) items.push(k);
   return items;
 }
 
 /** Re-run the checks for some entries (all if ids omitted), replacing their previous check items. */
 export function runChecks(lib: Library, ids?: string[]): number {
   const venues = venueSet(lib.entries);
+  const taken = new Set(lib.entries.map((e) => e.key));
   const targets = ids ? lib.entries.filter((e) => ids.includes(e.id)) : lib.entries;
   const set = new Set(targets.map((e) => e.id));
   const isCheckItem = (r: ReviewItem) => r.entryIds.length === 1 && set.has(r.entryIds[0])
@@ -187,7 +220,7 @@ export function runChecks(lib: Library, ids?: string[]): number {
   lib.review = lib.review.filter((r) => !isCheckItem(r));
   let added = 0;
   for (const e of targets) {
-    for (const it of entryChecks(e, venues)) {
+    for (const it of entryChecks(e, venues, taken)) {
       const sig = reviewSignature(it);
       if (e.dismissed?.includes(sig)) continue;
       if (lib.review.some((r) => r.entryIds[0] === e.id && r.kind === it.kind && reviewSignature(r) === sig)) continue;

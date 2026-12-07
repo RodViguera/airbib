@@ -41,7 +41,7 @@ export async function loadLocalLibrary(): Promise<Library> {
 }
 
 export function migrate(lib: Library): Library {
-  lib.review ??= []; lib.notDuplicates ??= []; lib.jobs ??= {}; lib.importLog ??= [];
+  lib.review ??= []; lib.notDuplicates ??= []; lib.jobs ??= {}; lib.importLog ??= []; lib.trash ??= [];
   return lib;
 }
 

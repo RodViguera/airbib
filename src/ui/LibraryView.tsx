@@ -4,7 +4,8 @@ import { authorsShort, matches, t, venue, yearOf } from './util';
 import { normalizeForMatch } from '../lib/latex';
 import { normalizeDoi } from '../lib/doi';
 import { resolveDoi, crossrefSearch, mapCrossref, type CrossrefWork } from '../lib/sources/crossref';
-import { newEntryFrom, findByDoi, deleteEntries } from '../lib/actions';
+import { newEntryFrom, findByDoi } from '../lib/actions';
+import { deleteWithUndo } from './ReviewView';
 import { proposeNameChanges, nameReviewItem, defaultFetchers, nameIndexFor } from '../lib/enrich';
 import { findDuplicates } from '../lib/dedupe';
 import { review } from '../lib/cleanup';
@@ -57,8 +58,8 @@ export function LibraryView(props: { tag?: string; flag?: string; openId: string
     store.commit();
   };
   const deleteSel = () => {
-    if (!confirm(`Delete ${sel.size} entries? This cannot be undone (except from a backup).`)) return;
-    deleteEntries(s.lib, [...sel]); setSel(new Set()); store.commit();
+    if (!confirm(`Delete ${sel.size} entries? You can undo right after, or restore them later from Settings › Deleted entries.`)) return;
+    deleteWithUndo([...sel]); setSel(new Set());
   };
 
   return (

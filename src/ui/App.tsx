@@ -6,6 +6,7 @@ import { EntryEditor } from './EntryEditor';
 import { ImportDialog, ExportDialog, SettingsDialog, ChoiceDialog } from './Dialogs';
 import { KIND_LABEL, KIND_ORDER } from './util';
 import { jobTargets } from '../lib/enrich';
+import { brokenness } from '../lib/broken';
 
 export type View = { name: 'library'; tag?: string; flag?: string } | { name: 'review'; kind?: string };
 
@@ -28,6 +29,7 @@ export function App() {
     return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   }, [s.tick]);
   const warnCount = useMemo(() => lib.entries.filter((e) => e.nameWarnings?.length).length, [s.tick]);
+  const brokenCount = useMemo(() => brokenness(lib).filter((b) => b.score >= 3).length, [s.tick]);
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => { if (ev.key === 'Escape') { setOpenId(null); setDialog(null); } };
@@ -60,6 +62,11 @@ export function App() {
           <a class={view.name === 'review' && !view.kind ? 'on' : ''} onClick={() => setView({ name: 'review' })}>
             Review <span class={'count' + (lib.review.length ? ' hot' : '')}>{lib.review.length}</span>
           </a>
+          {brokenCount > 0 && (
+            <a class={'sub' + (view.name === 'review' && view.kind === 'broken' ? ' on' : '')} onClick={() => setView({ name: 'review', kind: 'broken' })}>
+              Likely broken entries <span class="count">{brokenCount}</span>
+            </a>
+          )}
           {KIND_ORDER.filter((k) => reviewCounts[k]).map((k) => (
             <a key={k} class={'sub' + (view.name === 'review' && view.kind === k ? ' on' : '')} onClick={() => setView({ name: 'review', kind: k })}>
               {KIND_LABEL[k]} <span class="count">{reviewCounts[k]}</span>
@@ -88,7 +95,12 @@ export function App() {
       {dialog === 'settings' && <SettingsDialog onClose={() => setDialog(null)} />}
       {s.pendingRemote && <ChoiceDialog />}
       <div class="toasts">
-        {s.toasts.map((x) => <div key={x.id} class={'toast ' + x.tone}>{x.text}</div>)}
+        {s.toasts.map((x) => (
+          <div key={x.id} class={'toast ' + x.tone + (x.action ? ' has-action' : '')}>
+            {x.text}
+            {x.action && <button class="small toast-btn" onClick={() => { x.action!.run(); store.dismissToast(x.id); }}>{x.action.label}</button>}
+          </div>
+        ))}
       </div>
     </div>
   );

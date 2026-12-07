@@ -43,6 +43,8 @@ export interface Library {
   /** enrichment progress: entry id -> last processed ISO time per job */
   jobs: Record<string, Record<string, string>>;
   importLog: ImportLogItem[];
+  /** deleted entries, newest last, so a deletion can be undone */
+  trash?: { entry: Entry; at: string }[];
   meta: { created: string; modified: string; keyPattern: string; checksVersion?: number };
 }
 
@@ -50,7 +52,7 @@ export interface ImportLogItem { at: string; file: string; entries: number; auto
 
 export type ReviewKind =
   | 'duplicate' | 'duplicate-key' | 'doi-suggestion' | 'doi-broken' | 'field-conflict'
-  | 'name-expansion' | 'author-list' | 'caps-names' | 'caps-title' | 'field-check' | 'title-check' | 'author-check';
+  | 'name-expansion' | 'author-list' | 'caps-names' | 'caps-title' | 'field-check' | 'title-check' | 'author-check' | 'key-format';
 
 export interface ReviewItem {
   id: string;
@@ -150,6 +152,7 @@ export function reviewSignature(it: ReviewItem): string {
     case 'caps-title': return 'ct';
     case 'field-check': return `fk:${d.field}:${d.value}`;
     case 'title-check': return `tc:${d.value}`;
+    case 'key-format': return `kf:${d.current}>${d.base}`;
     case 'author-check': return `ac:${(d.drop as number[]).join(',')}`;
     case 'doi-broken': return `db:${d.value}`;
     case 'author-list': return `al:${d.role}`;

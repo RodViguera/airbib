@@ -51,11 +51,12 @@ export const KIND_LABEL: Record<string, string> = {
   'field-check': 'Suspicious values',
   'title-check': 'Broken titles',
   'author-check': 'Author fields that aren’t names',
+  'key-format': 'Key format',
 };
 
-export const KIND_ORDER = ['duplicate-key', 'duplicate', 'author-check', 'author-list', 'title-check', 'name-expansion', 'doi-suggestion', 'doi-broken', 'field-conflict', 'field-check', 'caps-names', 'caps-title'];
+export const KIND_ORDER = ['duplicate-key', 'duplicate', 'author-check', 'author-list', 'title-check', 'name-expansion', 'doi-suggestion', 'doi-broken', 'field-conflict', 'field-check', 'caps-names', 'caps-title', 'key-format'];
 
 /** Kinds whose high-confidence items can be accepted in bulk (never duplicates or keys). */
-export const BULK_OK = new Set(['caps-names', 'caps-title', 'name-expansion', 'doi-suggestion', 'field-conflict', 'author-list', 'author-check']);
+export const BULK_OK = new Set(['caps-names', 'caps-title', 'name-expansion', 'doi-suggestion', 'field-conflict', 'author-list', 'author-check', 'key-format']);
 
 export const ENTRY_TYPES = ['article', 'inproceedings', 'book', 'incollection', 'inbook', 'techreport', 'phdthesis', 'mastersthesis', 'misc', 'manual', 'unpublished', 'patent', 'online'];
