@@ -67,3 +67,13 @@ describe('bin and broken entries', () => {
     expect(b.find((x) => x.entry.key === 'old')!.score).toBeLessThan(2);
   });
 });
+
+describe('bib export options', () => {
+  it('leaves abstracts out when asked, keeping them in the library', async () => {
+    const { entryToBibtex, libraryToBibtex } = await import('../src/lib/model');
+    const l = lib(`@article{a, author={Smith, J.}, title={Wake}, year={2001}, abstract={A long abstract.}}`);
+    expect(entryToBibtex(l.entries[0], { omitFields: ['abstract'] })).not.toContain('abstract');
+    expect(libraryToBibtex(l.entries)).toContain('A long abstract.');
+    expect(l.entries[0].fields.abstract).toBe('A long abstract.');
+  });
+});

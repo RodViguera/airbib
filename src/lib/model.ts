@@ -123,8 +123,14 @@ export function splitTags(v: string): string[] {
 }
 
 /** Serialize an Entry back to BibTeX. Tags become the keywords field. */
-export function entryToBibtex(e: Entry): string {
+export interface BibOptions {
+  /** fields left out of the .bib (they stay in the library), e.g. ['abstract'] */
+  omitFields?: string[];
+}
+
+export function entryToBibtex(e: Entry, opts: BibOptions = {}): string {
   const f: Record<string, string> = { ...e.fields };
+  for (const k of opts.omitFields ?? []) delete f[k];
   if (e.rawNames?.authors) f.author = e.rawNames.authors;
   else if (e.authors.length) f.author = personsToBibtex(e.authors);
   if (e.rawNames?.editors) f.editor = e.rawNames.editors;
@@ -133,9 +139,9 @@ export function entryToBibtex(e: Entry): string {
   return writeEntry(e.type || 'misc', e.key, f);
 }
 
-export function libraryToBibtex(entries: Entry[]): string {
+export function libraryToBibtex(entries: Entry[], opts: BibOptions = {}): string {
   const head = `% Exported from airbib on ${now()}\n% ${entries.length} entries\n\n`;
-  return head + entries.map(entryToBibtex).join('\n');
+  return head + entries.map((e) => entryToBibtex(e, opts)).join('\n');
 }
 
 /** Stable signature of a proposal (used to remember rejections). */

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { store, useStore } from './store';
-import { ENTRY_TYPES, t } from './util';
+import { ENTRY_TYPES, bibOptions, t } from './util';
 import type { Entry } from '../lib/model';
 import { entryToBibtex, splitTags } from '../lib/model';
 import type { Person } from '../lib/names';
@@ -87,7 +87,7 @@ export function EntryEditor(props: { id: string; onClose: () => void; onOpen: (i
     setBusy('');
   };
 
-  const copyBib = async () => { await navigator.clipboard.writeText(entryToBibtex(d)); store.toast('BibTeX copied', 'ok'); };
+  const copyBib = async () => { await navigator.clipboard.writeText(entryToBibtex(d, bibOptions(s.settings))); store.toast('BibTeX copied', 'ok'); };
   const copyRef = async () => {
     try {
       const [html, text] = await Promise.all([formatBibliography([d], s.settings.style, 'html'), formatBibliography([d], s.settings.style, 'text')]);
@@ -187,7 +187,7 @@ export function EntryEditor(props: { id: string; onClose: () => void; onOpen: (i
         </div>
         <details class="small">
           <summary>BibTeX preview</summary>
-          <pre class="bib">{entryToBibtex(d)}</pre>
+          <pre class="bib">{entryToBibtex(d, bibOptions(s.settings))}</pre>
         </details>
         {d.related?.length ? (
           <div class="small">Related versions: {d.related.map((r) => { const e = s.lib.entries.find((x) => x.id === r); return e ? <button key={r} class="link small" onClick={() => props.onOpen(r)}>{e.key}</button> : null; })}</div>

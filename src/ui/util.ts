@@ -1,4 +1,8 @@
-import type { Entry } from '../lib/model';
+import type { BibOptions, Entry } from '../lib/model';
+import type { Settings } from '../lib/storage';
+
+/** .bib export options from the user's settings (abstracts are left out unless asked for). */
+export const bibOptions = (s: Settings): BibOptions => ({ omitFields: s.bibIncludeAbstract ? [] : ['abstract'] });
 import { latexToUnicode, normalizeForMatch } from '../lib/latex';
 import { personShort } from '../lib/names';
 

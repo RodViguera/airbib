@@ -55,6 +55,8 @@ export interface Settings {
   driveConnectedOnce: boolean;
   /** library meta.modified value last known to be identical on Drive (to tell who changed what after a reload) */
   lastSyncedModified: string;
+  /** write abstracts into exported .bib files (they always stay in the library) */
+  bibIncludeAbstract: boolean;
   /** Overleaf download link of the published .bib (same link after every update) */
   bibUrl: string;
   bibPublishedAt: string;
@@ -69,6 +71,7 @@ export function loadSettings(): Settings {
     email: s.email ?? '', openAlexKey: s.openAlexKey ?? '', googleClientId: s.googleClientId || DEFAULT_CLIENT_ID,
     style: s.style ?? 'apa', driveConnectedOnce: s.driveConnectedOnce ?? false,
     lastSyncedModified: s.lastSyncedModified ?? '',
+    bibIncludeAbstract: s.bibIncludeAbstract ?? false,
     bibUrl: s.bibUrl ?? '', bibPublishedAt: s.bibPublishedAt ?? '',
   };
 }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import { store, useStore } from './store';
-import { download, KIND_LABEL } from './util';
+import { bibOptions, download, KIND_LABEL } from './util';
 import { importBibtex, type ImportReport } from '../lib/cleanup';
 import { libraryToBibtex, emptyLibrary, type Library } from '../lib/model';
 import { STYLES, formatBibliography, formatCitation, copyRich, entryToCsl } from '../lib/csl';
@@ -130,9 +130,13 @@ export function ExportDialog(props: { ids: string[] | null; onClose: () => void 
         {dupKeys.length > 0 && <div class="warnbox small">⚠ {dupKeys.length} duplicate keys in this set ({dupKeys.slice(0, 5).join(', ')}{dupKeys.length > 5 ? '…' : ''}). LaTeX will use only one of each – resolve them in Review › Duplicate keys.</div>}
         {rawPending > 0 && <div class="warnbox small">⚠ {rawPending} entries still have malformed author lists (exported as-is).</div>}
         <h4>For LaTeX / Overleaf</h4>
+        <label class="row small" title="Abstracts stay in your library either way; LaTeX and Overleaf don't use them">
+          <input type="checkbox" checked={s.settings.bibIncludeAbstract} onChange={(ev) => store.updateSettings({ bibIncludeAbstract: (ev.target as HTMLInputElement).checked })} />
+          Include abstracts in the .bib (makes the file much larger; LaTeX doesn't use them)
+        </label>
         <div class="row wrap">
-          <button class="primary" onClick={() => download(`airbib-${stamp}.bib`, libraryToBibtex(entries), 'application/x-bibtex')}>Download .bib</button>
-          <button onClick={async () => { await navigator.clipboard.writeText(libraryToBibtex(entries)); store.toast('BibTeX copied', 'ok'); }}>Copy BibTeX</button>
+          <button class="primary" onClick={() => download(`airbib-${stamp}.bib`, libraryToBibtex(entries, bibOptions(s.settings)), 'application/x-bibtex')}>Download .bib</button>
+          <button onClick={async () => { await navigator.clipboard.writeText(libraryToBibtex(entries, bibOptions(s.settings))); store.toast('BibTeX copied', 'ok'); }}>Copy BibTeX</button>
           <button onClick={copyKeys}>Copy \cite{'{…}'}</button>
         </div>
         <p class="muted small">In Overleaf: upload the .bib (or replace the existing one). Keys are unchanged from your library.</p>
@@ -168,7 +172,7 @@ function PublishBib() {
     if (!url && !confirm('This saves airbib-library.bib in your Drive airbib folder and makes it readable (not editable) by anyone who has the link, so Overleaf can fetch it. Continue?')) return;
     setBusy(true);
     try {
-      const r = await s.drive.publishBib(libraryToBibtex(s.lib.entries));
+      const r = await s.drive.publishBib(libraryToBibtex(s.lib.entries, bibOptions(s.settings)));
       store.updateSettings({ bibUrl: r.url, bibPublishedAt: new Date().toISOString() });
       store.toast(r.created ? 'airbib-library.bib created on Drive – copy the link into Overleaf once' : 'airbib-library.bib updated on Drive – click Refresh on the file in Overleaf', 'ok');
     } catch (e) {
